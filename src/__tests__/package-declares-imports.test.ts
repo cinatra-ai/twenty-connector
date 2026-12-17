@@ -14,11 +14,24 @@ import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  parseModuleImports,
-  basePackageOf,
-  HOST_SERVED_PACKAGES,
-} from "../../extension-kind-gate.mjs";
+
+// The host-served virtual module (the host supplies it at run time).
+const HOST_SERVED_PACKAGES = new Set(["@cinatra-ai/design-primitives"]);
+
+/** `@scope/name/sub` -> `@scope/name`, `pkg/sub` -> `pkg`; null for a relative specifier. */
+function basePackageOf(spec: string): string | null {
+  if (spec.length === 0 || spec.startsWith(".") || spec.startsWith("/")) return null;
+  const parts = spec.split("/");
+  return spec.startsWith("@") ? (parts.length < 2 ? null : `${parts[0]}/${parts[1]}`) : parts[0];
+}
+
+/** The module specifiers a source text imports, re-exports, requires or imports dynamically. */
+function parseModuleImports(text: string): Array<{ specifier: string }> {
+  const code = text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/[^\n]*/g, "$1");
+  const re =
+    /\b(?:import|export)\b[^;"'`]*?\bfrom[ \t]*["'`]([^"'`]+)["'`]|\bimport[ \t]+["'`]([^"'`]+)["'`]|\b(?:import|require)[ \t]*\(\s*["'`]([^"'`]+)["'`]\s*\)/g;
+  return [...code.matchAll(re)].map((m) => ({ specifier: (m[1] ?? m[2] ?? m[3]) as string }));
+}
 
 const SRC_DIR = fileURLToPath(new URL("..", import.meta.url));
 const pkg = JSON.parse(

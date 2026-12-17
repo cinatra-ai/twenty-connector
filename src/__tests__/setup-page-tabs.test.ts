@@ -14,7 +14,10 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { stripComments } from "../../extension-kind-gate.mjs";
+
+/** Source text without block and line comments (a `//` after a colon, as in a URL, stays). */
+const stripComments = (text: string): string =>
+  text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/[^\n]*/g, "$1");
 
 const src = readFileSync(
   fileURLToPath(new URL("../twenty-setup-impl.tsx", import.meta.url)),
