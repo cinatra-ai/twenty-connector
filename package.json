@@ -83,6 +83,7 @@
     "devCliModules": {
       "preview-host-handover": "./src/preview-host-handover.mjs"
     },
-    "consumes": []
+    "consumes": [],
+    "mcpPrimitivePrefixes": ["crm_", "twenty_"]
   }
 }
