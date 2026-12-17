@@ -26,7 +26,10 @@ import { checkTwentyConnectionAction } from "../actions";
 import { registerTwentyConnector, _resetTwentyDepsForTests } from "../deps";
 import type { TwentyConnectorHostDeps } from "../deps";
 import { TWENTY_WORKSPACE_ROW_ID } from "../twenty-mcp-call";
-import { stripComments } from "../../extension-kind-gate.mjs";
+
+/** Source text without block and line comments (a `//` after a colon, as in a URL, stays). */
+const stripComments = (text: string): string =>
+  text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/[^\n]*/g, "$1");
 
 function deferred<T>() {
   let resolve!: (v: T) => void;
