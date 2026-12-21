@@ -84,6 +84,7 @@
       "preview-host-handover": "./src/preview-host-handover.mjs"
     },
     "consumes": [],
-    "mcpPrimitivePrefixes": ["crm_", "twenty_"]
+    "mcpPrimitivePrefixes": ["crm_", "twenty_"],
+    "uiSurface": "bundled-react"
   }
 }
