@@ -13,7 +13,7 @@ import { LOCAL_TWENTY } from "../dev-setup";
 type Port =
   | string
   | number
-  | { host_ip?: string; published?: string | number; target?: number; protocol?: string; mode?: string };
+  | { host_ip?: string; published?: string | number; target?: string | number; protocol?: string };
 type Service = {
   image?: string;
   container_name?: string;
@@ -29,16 +29,43 @@ const file = parse(readFileSync(join(__dirname, "../../dev-services/compose.yml"
 };
 const { services } = file;
 
-/** A value with every `${NAME:-default}` replaced by its default. */
-const byDefault = (value: unknown): string => String(value).replace(/\$\{[A-Z_]+:-([^}]*)\}/g, "$1");
+/** A value with every `${NAME:-default}` and `${NAME-default}` replaced by its default. */
+const byDefault = (value: unknown): string =>
+  String(value ?? "").replace(/\$\{[A-Za-z_][A-Za-z0-9_]*:?-([^}]*)\}/g, "$1");
 
-/** One published port as `host address:host port:container port`, in every form Compose accepts. */
-const address = (port: Port): string => {
-  if (typeof port !== "object") return byDefault(port);
-  const protocol = port.protocol && port.protocol !== "tcp" ? `/${port.protocol}` : "";
-  const mode = port.mode && port.mode !== "ingress" ? ` mode ${port.mode}` : "";
-  return `${byDefault(port.host_ip ?? "")}:${byDefault(port.published ?? "")}:${port.target}${protocol}${mode}`;
+/**
+ * One published port in one spelling, whichever form the file uses: quoted or
+ * not, short or long, with TCP named or left out. A port without a host address
+ * is open on every interface. `mode` has no effect outside a swarm, so it is
+ * not read.
+ */
+const mapping = (port: Port): string => {
+  let ip: string;
+  let published: string;
+  let target: string;
+  let protocol: string;
+  if (typeof port === "object") {
+    ip = byDefault(port.host_ip);
+    published = byDefault(port.published);
+    target = byDefault(port.target);
+    protocol = byDefault(port.protocol);
+  } else {
+    // [[host address:]host port:]container port[/protocol]; an IPv6 address stands in brackets.
+    const [address = "", named = ""] = byDefault(port).split("/");
+    const parts = address.split(":");
+    protocol = named;
+    target = parts.pop() ?? "";
+    published = parts.pop() ?? "";
+    ip = parts.join(":").replace(/^\[|\]$/g, "");
+  }
+  return `${ip || "every interface"} ${published || "any port"} -> ${target}/${protocol.toLowerCase() || "tcp"}`;
 };
+
+/** The published ports of a service, without order and without repeats. */
+const mappings = (service: Service): string[] => [...new Set((service.ports ?? []).map(mapping))].sort();
+
+/** An image name without the parts Docker adds itself. */
+const image = (service: Service): string => byDefault(service.image).replace(/^docker\.io\//, "").replace(/^library\//, "");
 
 /** Docker pulls by digest, so the digest decides what runs. */
 const TWENTY =
@@ -62,22 +89,26 @@ describe("dev-services/compose.yml", () => {
 
   it("gives the server the port the development hook looks for", () => {
     const { port } = new URL(LOCAL_TWENTY.serverUrl);
-    const published = services["twenty-server"].ports?.map((p) => address(p).split(":").slice(-2).join(":"));
-    expect(published).toEqual([`${port}:3000`]);
+    expect(mappings(services["twenty-server"]).join("\n")).toContain(` ${port} -> 3000/tcp`);
   });
 
   it("starts the pinned images", () => {
-    const images = Object.fromEntries(Object.entries(services).map(([name, s]) => [name, byDefault(s.image)]));
+    const images = Object.fromEntries(Object.entries(services).map(([name, s]) => [name, image(s)]));
     expect(images).toEqual(IMAGES);
   });
 
-  it("publishes only the known ports, on the loopback interface", () => {
-    const published = Object.entries(services).flatMap(([name, s]) => (s.ports ?? []).map((p) => [name, address(p)]));
-    expect(published).toEqual([
-      ["twenty-db", "127.0.0.1:5532:5432"],
-      ["twenty-redis", "127.0.0.1:6479:6379"],
-      ["twenty-server", "127.0.0.1:3300:3000"],
-    ]);
-    for (const [name, s] of Object.entries(services)) expect(s.network_mode, name).toBeUndefined();
+  // Only the IPv4 loopback address passes. `::1` is loopback too, but clients
+  // that dial 127.0.0.1 would not reach it, so it is refused.
+  it("publishes only the known ports, on 127.0.0.1", () => {
+    const published = Object.fromEntries(
+      Object.entries(services).flatMap(([name, s]) => (mappings(s).length > 0 ? [[name, mappings(s)]] : [])),
+    );
+    expect(published).toEqual({
+      "twenty-db": ["127.0.0.1 5532 -> 5432/tcp"],
+      "twenty-redis": ["127.0.0.1 6479 -> 6379/tcp"],
+      "twenty-server": ["127.0.0.1 3300 -> 3000/tcp"],
+    });
+    // A service on the network of the host needs no port mapping to be reachable.
+    for (const [name, s] of Object.entries(services)) expect(byDefault(s.network_mode), name).not.toBe("host");
   });
 });
