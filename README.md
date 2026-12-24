@@ -4,13 +4,13 @@ Twenty CRM connector for cinatra. Implements the `CrmConnector` interface and re
 
 ## Development services
 
-`dev-services/compose.yml` starts Twenty v2.7.3 (server, worker, Postgres, Redis) for local work on this connector. It needs Docker and an image download of about 500 MB on the first start. Every login in the file is a fixed development value, so never use it for production. Run the commands in the root folder of this repository.
+`cinatra/dev/services/compose.yml` starts Twenty v2.7.3 (server, worker, Postgres, Redis) for local work on this connector. It needs Docker and an image download of about 500 MB on the first start. Every login in the file is a fixed development value, so never use it for production. Run the commands in the root folder of this repository.
 
-1. Start Twenty and wait until it is ready: `docker compose -f dev-services/compose.yml up -d --wait`. The first start creates the database and takes two minutes or more. If Compose reports the server as unhealthy on a slow machine, run the command again. Twenty answers on `http://localhost:3300`.
+1. Start Twenty and wait until it is ready: `docker compose -f cinatra/dev/services/compose.yml up -d --wait`. The first start creates the database and takes two minutes or more. If Compose reports the server as unhealthy on a slow machine, run the command again. Twenty answers on `http://localhost:3300`.
 2. Add the demo workspace: `docker exec cinatra-twenty-1 yarn command:prod workspace:seed:dev --light`. Sign in with `tim@apple.dev`; the password is the same text. Cinatra's development setup does this step itself.
-3. Stop: `docker compose -f dev-services/compose.yml down`. Add `-v` to delete the data too.
+3. Stop: `docker compose -f cinatra/dev/services/compose.yml down`. Add `-v` to delete the data too.
 
-Set a variable in the shell or in `dev-services/.env` (git ignores the file):
+Set a variable in the shell or in `cinatra/dev/services/.env` (git ignores the file):
 
 | Variable | Default | Meaning |
 |---|---|---|

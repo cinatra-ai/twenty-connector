@@ -1,7 +1,7 @@
 # Twenty CRM for local development and demos of this connector.
 # Never for production: every login below is a fixed development value.
 #
-#   docker compose -f dev-services/compose.yml up -d --wait
+#   docker compose -f cinatra/dev/services/compose.yml up -d --wait
 #
 # Twenty then answers on http://localhost:3300. How to add the demo workspace,
 # change the ports and remove everything: README.md, "Development services".

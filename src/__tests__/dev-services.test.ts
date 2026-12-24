@@ -1,5 +1,5 @@
 // The development hook finds Twenty by a fixed container name and port. The
-// compose file in dev-services/ must bring up exactly those by default, on the
+// compose file in cinatra/dev/services/ must bring up exactly those by default, on the
 // server, must run the pinned images, and must publish nothing beyond the
 // loopback interface.
 
@@ -23,7 +23,7 @@ type Service = {
 };
 
 // Merge keys on: Compose resolves `<<`, so a port that arrives through one counts.
-const file = parse(readFileSync(join(__dirname, "../../dev-services/compose.yml"), "utf8"), { merge: true }) as {
+const file = parse(readFileSync(join(__dirname, "../../cinatra/dev/services/compose.yml"), "utf8"), { merge: true }) as {
   include?: unknown;
   services: Record<string, Service>;
 };
@@ -77,7 +77,7 @@ const IMAGES = {
   "twenty-worker": TWENTY,
 };
 
-describe("dev-services/compose.yml", () => {
+describe("cinatra/dev/services/compose.yml", () => {
   it("is complete in itself: no include and no extends", () => {
     expect(file.include).toBeUndefined();
     for (const [name, s] of Object.entries(services)) expect(s.extends, name).toBeUndefined();
