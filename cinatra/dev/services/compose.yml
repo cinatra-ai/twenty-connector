@@ -4,7 +4,7 @@
 #   docker compose -f cinatra/dev/services/compose.yml up -d --wait
 #
 # Twenty then answers on http://localhost:3300. How to add the demo workspace,
-# change the ports and remove everything: README.md, "Development services".
+# change the ports and remove everything: cinatra/dev/README.md.
 #
 # Every image is bound to a digest, so a pull never changes what runs. Twenty
 # migrates its database when it starts; TWENTY_TAG selects another release and
