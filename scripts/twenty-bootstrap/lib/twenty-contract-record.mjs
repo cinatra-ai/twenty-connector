@@ -48,7 +48,7 @@ export const CONTRACT_PATHS = Object.freeze({
   create_company: ["success", "result", "result.id"],
   update_person: ["success", "result", "result.id"],
   update_company: ["success", "result", "result.id"],
-  get_object_metadata: ["[0].id", "[0].nameSingular", "[0].labelSingular", "[0].labelPlural"],
+  get_object_metadata: ["[0].id", "[0].nameSingular", "[0].labelSingular", "[0].labelPlural", "[0].workspaceId"],
   get_field_metadata: ["[0].id", "[0].name", "[0].type"],
   get_views: ["[0].id", "[0].name", "[0].type", "[0].objectMetadataId"],
   get_view_filters: [

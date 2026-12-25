@@ -91,6 +91,7 @@ import {
   readViewQuery,
   refusal,
   renderViewName,
+  readWorkspaceId,
   readWrittenId,
   slugify,
   slugsWith,
@@ -280,8 +281,20 @@ async function reRead<R>(objectType: RecordType, id: string): Promise<R | null> 
 // Connector implementation
 // ---------------------------------------------------------------------------
 
-export const twentyConnector: CrmConnector = {
+/** The optional contract member that names the workspace, spelled out here so this
+ *  package also compiles against a host whose contract does not have it yet. */
+type DescribesWorkspace = { describeWorkspace(): Promise<{ workspaceId: string }> };
+
+export const twentyConnector: CrmConnector & DescribesWorkspace = {
   providerId: "twenty",
+
+  // The workspace the connection reaches now, by Twenty's own id: never the
+  // address (two workspaces can share one), and asked on every call, because an
+  // administrator can connect another workspace at any time.
+  async describeWorkspace(): Promise<{ workspaceId: string }> {
+    const objects = await callTool("get_object_metadata", getObjectMetadataArgs());
+    return { workspaceId: readWorkspaceId(objects, twentyMcpError) };
+  },
 
   // ----- Contacts (Twenty: Person) -----
 

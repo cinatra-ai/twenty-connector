@@ -65,6 +65,33 @@ beforeEach(async () => {
 
 const calls = (tool: string) => execMock.mock.calls.filter((c) => c[0] === tool).map((c) => c[1]);
 
+describe("twentyConnector — describeWorkspace", () => {
+  const objectsOf = (...workspaceIds: unknown[]) =>
+    OBJECT_LIST.map((o, i) => ({ ...o, workspaceId: workspaceIds[i % workspaceIds.length] }));
+
+  it("answers the workspace id Twenty names", async () => {
+    setupExecResult({ get_object_metadata: objectsOf("ws-1") });
+    await expect(twentyConnector.describeWorkspace()).resolves.toEqual({ workspaceId: "ws-1" });
+  });
+
+  it("asks again on every call, so another workspace is seen without a restart", async () => {
+    setupExecResult({ get_object_metadata: { seq: [objectsOf("ws-1"), objectsOf("ws-2")] } });
+    await twentyConnector.describeWorkspace();
+    await expect(twentyConnector.describeWorkspace()).resolves.toEqual({ workspaceId: "ws-2" });
+  });
+
+  it.each([
+    ["no workspace field", OBJECT_LIST],
+    ["a null workspace", objectsOf(null)],
+    ["a blank workspace", objectsOf(" ")],
+    ["two workspaces", objectsOf("ws-1", "ws-2")],
+    ["no object at all", []],
+  ])("throws instead of answering when the metadata names %s", async (_case, answer) => {
+    setupExecResult({ get_object_metadata: answer });
+    await expect(twentyConnector.describeWorkspace()).rejects.toThrow(/does not name exactly one workspace/);
+  });
+});
+
 describe("twentyConnector — contacts", () => {
   it("searchContacts maps Twenty Person rows to CrmContact shape", async () => {
     setupExecResult({

@@ -203,7 +203,14 @@ export const ENTRY_FIELDS = Object.freeze({
   // computed by Twenty's shared converter (computeRecordGqlOperationFilter).
   "view query": Object.freeze({ objectNameSingular: "string", filter: "object", viewType: "string" }),
   // get_object_metadata (object-metadata-tools.factory.ts:113-122; object-metadata.dto.ts:32-48, labels non-null).
-  object: Object.freeze({ id: "id", nameSingular: "string", labelSingular: "string", labelPlural: "string" }),
+  // The answer also names the workspace the object belongs to; readWorkspaceId is the one reader that relies on it.
+  object: Object.freeze({
+    id: "id",
+    nameSingular: "string",
+    labelSingular: "string",
+    labelPlural: "string",
+    workspaceId: "string?",
+  }),
   // get_field_metadata (field-metadata-tools.factory.ts:171-193, the service's entities; field-metadata.dto.ts:62-80
   // id, type and name non-null, :107-109 isActive optional): the type and the active flag decide whether a custom
   // field the connector needs is present.
@@ -694,6 +701,17 @@ export function readObjectIds(objects, makeError = defaultMakeError) {
   const person = entries.find((o) => o.nameSingular === OBJECTS.contact.nameSingular);
   const company = entries.find((o) => o.nameSingular === OBJECTS.account.nameSingular);
   return person && company ? { contact: person.id, account: company.id } : null;
+}
+
+/** The id of the workspace a get_object_metadata answer comes from. Every object of one answer belongs to
+ *  one workspace: an answer that names none, or more than one, throws and never reads as a workspace. */
+export function readWorkspaceId(objects, makeError = defaultMakeError) {
+  const ids = new Set(readArrayAnswer("get_object_metadata", objects, makeError).map((o) => o.workspaceId));
+  const [id] = ids;
+  if (ids.size !== 1 || typeof id !== "string" || id.trim() === "") {
+    throw makeError(-32603, "get_object_metadata: the answer does not name exactly one workspace");
+  }
+  return id;
 }
 
 /** True when a get_views answer holds the ceiling of VIEWS_LIMIT views, so views may have been left out. */

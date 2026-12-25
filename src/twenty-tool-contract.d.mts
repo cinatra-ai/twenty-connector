@@ -133,6 +133,7 @@ export declare function readListSlug(
   makeError?: MakeError,
 ): string | null;
 export declare function readListFieldId(fields: unknown, makeError?: MakeError): string | null;
+export declare function readWorkspaceId(objects: unknown, makeError?: MakeError): string;
 export declare function readObjectIds(objects: unknown, makeError?: MakeError): { contact: string; account: string } | null;
 export declare function readListSlugs(toolName: string, record: unknown, makeError?: MakeError): string[];
 export declare function viewsAtCeiling(views: unknown): boolean;
