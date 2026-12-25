@@ -271,7 +271,7 @@ describe("the reader census: every exported reader checks what it reads against 
       positionInViewFilterGroup: 0,
     },
     "view query": { objectNameSingular: "person", filter: { jobTitle: { eq: "Lead" } }, viewType: "TABLE" },
-    object: { id: "o-1", nameSingular: "person", labelSingular: "Person", labelPlural: "People" },
+    object: { id: "o-1", nameSingular: "person", labelSingular: "Person", labelPlural: "People", workspaceId: "ws-1" },
     field: { id: "fd-1", name: "inLists", type: "ARRAY", isActive: true },
     "created view": { id: "v-1", name: "Leaders" },
     "created view filter": { id: "f-1", fieldMetadataId: "fm-1", operand: "CONTAINS" },
@@ -338,6 +338,9 @@ describe("the reader census: every exported reader checks what it reads against 
     readObjectIds: [{ tool: "get_object_metadata", type: "@object[]", where: "answer", ret: "@object ids",
       input: [clone(VALID.object), { id: "o-2", nameSingular: "company", labelSingular: "Company", labelPlural: "Companies" }],
       call: (v) => contract.readObjectIds(v, mk) }],
+    // cinatra#7129: the workspace every object of the answer belongs to.
+    readWorkspaceId: [{ tool: "get_object_metadata", type: "@object[]", where: "answer", ret: "id",
+      call: (v) => contract.readWorkspaceId(v, mk) }],
     // cinatra#3562 S5: one metadata entry read by its id (getObjectMetadataByIdArgs / getFieldMetadataByIdArgs).
     readOneById: [
       { tool: "get_object_metadata", type: "@object[]", where: "answer", ret: "@object",

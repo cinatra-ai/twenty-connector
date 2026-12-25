@@ -854,6 +854,10 @@ async function step10_lists(client, nativeTools) {
     );
     const objectIds = contract.readObjectIds(objects);
     if (!objectIds) throw new Error("get_object_metadata names no person and company objects");
+    // The workspace an entry records is Twenty's own id of the workspace the key was made for.
+    if (contract.readWorkspaceId(objects) !== SEED_APPLE_WORKSPACE_ID) {
+      throw new Error("get_object_metadata names another workspace than the one the API key belongs to");
+    }
     const fieldIds = {};
     for (const [type, name] of [["contact", "person"], ["account", "company"]]) {
       const fields = contract.readArrayAnswer(
