@@ -23,7 +23,7 @@ import "server-only";
 export type TwentyConnectionAction = (formData: FormData) => Promise<void>;
 
 /** The resolved viewer the setup page reads to gate the admin-only surface. */
-export type TwentyViewerContext = { managesOrganization: boolean; userId: string };
+export type TwentyViewerContext = { managesOrganization: boolean; userId: string; organizationId: string | null };
 
 // ---------------------------------------------------------------------------
 // hostInternal pinned-empty sweep (cinatra#172 Stage H4): `twenty-mcp-call.ts`

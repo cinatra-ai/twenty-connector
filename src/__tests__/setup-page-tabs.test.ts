@@ -217,7 +217,7 @@ describe("organization setup", () => {
       : null;
     const getOrganizationServer = vi.fn(async () => row);
     registerTwentyConnector({
-      resolveViewerContext: async () => ({ managesOrganization, isAdmin, userId: "viewer" }),
+      resolveViewerContext: async () => ({ managesOrganization, isAdmin, userId: "viewer", organizationId: "org" }),
       getOrganizationServer,
       getServerById: () => row,
       isConnectionServiceReady: () => true,
@@ -236,6 +236,22 @@ describe("organization setup", () => {
         : "Your organization has no Twenty workspace connected yet. Ask an administrator of your organization to connect one on this page.");
     }
     expect(getOrganizationServer).toHaveBeenCalledWith("twenty-workspace");
-    if (row) expect(columns.key).toBe(JSON.stringify([row.id, row.nangoConnectionId]));
+    expect(columns.key).toBe(JSON.stringify(["org", row?.id, row?.nangoConnectionId]));
+  });
+
+  it("starts the form fresh for another organization without a workspace", async () => {
+    vi.stubGlobal("React", React);
+    const keyFor = async (organizationId: string) => {
+      registerTwentyConnector({
+        resolveViewerContext: async () => ({ managesOrganization: true, userId: "viewer", organizationId }),
+        getOrganizationServer: async () => null,
+        isConnectionServiceReady: () => true,
+        isPrivateUrl: () => false,
+      } as never);
+      const page = await TwentyConnectorSetupImpl();
+      const tabs = page.props.children.find((child) => child?.type === "tabs");
+      return tabs.props.children.find((child) => child.props.value === "setup").props.children.key;
+    };
+    expect(await keyFor("one")).not.toBe(await keyFor("two"));
   });
 });

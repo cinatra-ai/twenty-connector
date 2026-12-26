@@ -305,6 +305,16 @@ function withoutTrailingSlashes(value: string): string {
   return value.slice(0, end);
 }
 
+/** Whether a stored workspace is the local stack this hook sets up. */
+function isLocalWorkspace(serverUrl: string): boolean {
+  try {
+    const url = new URL(serverUrl);
+    return LOOPBACK_HOSTS.has(url.hostname) && url.port === new URL(LOCAL_TWENTY.serverUrl).port;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The REST base of the Twenty instance a row's MCP address points at, under the
  * rule the host's connect flow applies to an instance address: http only on a
@@ -469,18 +479,34 @@ export async function autoSetupLocalTwenty(deps: TwentyDevSetupDeps): Promise<Ex
   } catch {
     return { status: "error", reason: "dev-setup-probe-failed" };
   }
+  // Another workspace keeps its connection, and its key is not used locally.
+  if (existing && !isLocalWorkspace(existing.serverUrl)) {
+    return { status: "skipped", reason: "The organization is connected to a workspace that is not the local one" };
+  }
 
   // Auto-mint + attach a working bearer (reuse-first, soft-fail).
   const bearer = await ensureTwentyBearerAttached(deps, existing, { handedApiKey });
 
   if (!bearer.working) {
-    const state = existing ? "Existing Twenty row has no working bearer" : "No Twenty row created";
+    // An attach that did not complete may still have written the row.
+    let current = existing;
+    let read = true;
+    try {
+      current ??= await deps.registry.getOrganizationServer(LOCAL_TWENTY.serverKey);
+    } catch {
+      read = false;
+    }
+    const state = current
+      ? "The Twenty row has no working bearer"
+      : read
+        ? "No Twenty row exists"
+        : "No working Twenty bearer was attached";
     const reason = `${state} (${bearer.note ?? "unknown"})`;
     const hint = bearer.note === "nango-not-configured"
       ? "Nango is not configured. Run `cinatra setup nango` and retry."
       : "Retry once Twenty has finished booting.";
     deps.log(`${reason}. ${hint}`);
-    if (!existing) return { status: "skipped", reason };
+    if (!current) return { status: "skipped", reason };
   }
 
   // cinatra-ai/twenty-connector#83: the custom fields, once a working key exists.

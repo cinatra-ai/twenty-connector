@@ -76,7 +76,9 @@ function stubProbeStatus(status: number) {
   vi.stubGlobal("fetch", vi.fn(async () => ({ ok: status < 300, status }) as Response));
 }
 
-const EXISTING_ROW = { id: "owner-org-row", nangoConnectionId: "twenty-workspace" } as never;
+const EXISTING_ROW = {
+  id: "owner-org-row", nangoConnectionId: "twenty-workspace", serverUrl: LOCAL_TWENTY.mcpUrl,
+} as never;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -299,11 +301,45 @@ describe("host-handed key (no docker in the instance)", () => {
     t.devAttachTwentyBearer.mockResolvedValueOnce({ resolved: false, connectionId: null });
 
     expect(await autoSetupLocalTwenty(t.deps)).toEqual({
-      status: "skipped", reason: "No Twenty row created (attach-unresolved)",
+      status: "skipped", reason: "No Twenty row exists (attach-unresolved)",
     });
-    expect(t.deps.log).toHaveBeenCalledWith(expect.stringContaining("No Twenty row created"));
+    expect(t.deps.log).toHaveBeenCalledWith(expect.stringContaining("No Twenty row exists"));
     expect(t.upsertServer).not.toHaveBeenCalled();
   });
+
+  // red-first-expect: to match object
+  it("names the row that a partly completed attach left", async () => {
+    const t = withoutDocker(makeDeps(), HANDED);
+    t.getOrganizationServer.mockResolvedValueOnce(null).mockResolvedValue(EXISTING_ROW);
+    t.devAttachTwentyBearer.mockResolvedValueOnce({ resolved: false, connectionId: "twenty-workspace" });
+
+    expect(await autoSetupLocalTwenty(t.deps)).toMatchObject({
+      status: "created", detail: "no working bearer (attach-unresolved)",
+    });
+    expect(t.deps.log).toHaveBeenCalledWith(expect.stringContaining("The Twenty row has no working bearer"));
+  });
+
+  it("claims nothing about the row when it cannot be read after the attach", async () => {
+    const t = withoutDocker(makeDeps(), HANDED);
+    t.getOrganizationServer.mockResolvedValueOnce(null).mockRejectedValue(new Error("unavailable"));
+    t.devAttachTwentyBearer.mockResolvedValueOnce({ resolved: false, connectionId: null });
+
+    expect(await autoSetupLocalTwenty(t.deps)).toEqual({
+      status: "skipped", reason: "No working Twenty bearer was attached (attach-unresolved)",
+    });
+  });
+
+  // red-first-expect: to match object
+  it.each(["https://crm.example.com/mcp", "http://localhost:4400/mcp"])(
+    "leaves a workspace that is not the local one alone (%s)", async (serverUrl) => {
+      const t = makeDeps();
+      t.getOrganizationServer.mockResolvedValue({ id: "owner-org-row", nangoConnectionId: "other", serverUrl } as never);
+
+      expect(await autoSetupLocalTwenty(t.deps)).toMatchObject({ status: "skipped" });
+      expect(t.resolveBearer).not.toHaveBeenCalled();
+      expect(t.docker).not.toHaveBeenCalled();
+      expect(t.devAttachTwentyBearer).not.toHaveBeenCalled();
+    });
 
   it("NO DOCKER + HANDED KEY, first wire: attaches the handed key on the sanctioned road — no docker exec, no curl probe", async () => {
     const t = withoutDocker(makeDeps(), HANDED);
@@ -636,8 +672,8 @@ describe("the connector's custom fields (twenty-connector#83)", () => {
     const r = await autoSetupLocalTwenty(t.deps);
 
     expect(twenty.fetchMock).not.toHaveBeenCalled();
-    expect(r).toMatchObject({ status: "skipped", reason: "No Twenty row created (nango-not-configured)" });
-    expect(t.deps.log).toHaveBeenCalledWith(expect.stringContaining("No Twenty row created"));
+    expect(r).toMatchObject({ status: "skipped", reason: "No Twenty row exists (nango-not-configured)" });
+    expect(t.deps.log).toHaveBeenCalledWith(expect.stringContaining("No Twenty row exists"));
     expect(t.upsertServer).not.toHaveBeenCalled();
   });
 

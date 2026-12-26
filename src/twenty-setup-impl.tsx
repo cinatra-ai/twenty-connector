@@ -93,8 +93,8 @@ export async function TwentyConnectorSetupImpl(props?: {
   const viewer = await deps.resolveViewerContext();
   const row = await deps.getOrganizationServer(TWENTY_SERVER_KEY);
   const connected = isTwentyWorkspaceConnected(row);
-  // The form and the badge start fresh when the connection is another one.
-  const connectionKey = row ? JSON.stringify([row.id, row.nangoConnectionId]) : "none";
+  // The form and the badge start fresh for another organization or connection.
+  const connectionKey = JSON.stringify([viewer.organizationId, row?.id, row?.nangoConnectionId]);
   const settledStatus: SettledTwentyConnectionStatus = connected ? "connected" : "disconnected";
   const instanceUrl = row ? row.serverUrl.replace(/\/mcp$/i, "") : null;
   const connectionServiceReady = deps.isConnectionServiceReady();
