@@ -23,7 +23,7 @@ import "server-only";
 export type TwentyConnectionAction = (formData: FormData) => Promise<void>;
 
 /** The resolved viewer the setup page reads to gate the admin-only surface. */
-export type TwentyViewerContext = { isAdmin: boolean; userId: string };
+export type TwentyViewerContext = { managesOrganization: boolean; userId: string };
 
 // ---------------------------------------------------------------------------
 // hostInternal pinned-empty sweep (cinatra#172 Stage H4): `twenty-mcp-call.ts`
@@ -70,10 +70,7 @@ export type ExternalMcpServerRecordShape = {
 };
 
 export interface TwentyConnectorHostDeps {
-  /** One registry row by id (null when unknown). */
-  getServerById: (id: string) => ExternalMcpServerRecordShape | null;
-  /** Every registry row (cached host-side, createdAt ASC). */
-  listServers: () => ExternalMcpServerRecordShape[];
+  getOrganizationServer: (serverKey: string) => Promise<ExternalMcpServerRecordShape | null>;
   /** Upstream bearer mint for a row via its Nango binding. Without `opts`
    * (every non-list call and dev setup), the host's worker gate: null when
    * Nango is unconfigured, the row has no connection, or resolution fails —
@@ -81,8 +78,7 @@ export interface TwentyConnectorHostDeps {
    * six list methods, cinatra#3562 R66), the host decides for the person
    * running the step, on the connection as shared with them: it never answers
    * null and refuses by name (`twenty-connection-no-person`,
-   * `twenty-connection-not-shared`, `twenty-connection-unusable`). An older
-   * host ignores `opts`. IN-PROCESS ONLY, per the TRUST note. */
+   * `twenty-connection-not-shared`, `twenty-connection-unusable`). IN-PROCESS ONLY, per the TRUST note. */
   resolveBearer: (server: ExternalMcpServerRecordShape, opts?: { forPerson?: true }) => Promise<string | null>;
   // --- setup-page connect surface (twenty-connector#39, cinatra#1097) ------
   // The host connect/disconnect implementations the connector-local
@@ -91,7 +87,7 @@ export interface TwentyConnectorHostDeps {
   // host owns the admin authz + URL guard + live key probe + Nango import +
   // row write inside these; the connector reimplements NO auth and never
   // sees the key.
-  /** Connect/re-connect the instance-global Twenty workspace. */
+  /** Connect/re-connect the organization's Twenty workspace. */
   saveTwentyConnectionAction: TwentyConnectionAction;
   /** Disconnect: remove the row + the bound Nango connection. */
   disconnectTwentyConnectionAction: TwentyConnectionAction;

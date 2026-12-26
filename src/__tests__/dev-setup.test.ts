@@ -31,7 +31,7 @@ type Fakes = {
   getNangoCredentials: ReturnType<typeof vi.fn>;
   devAttachTwentyBearer: ReturnType<typeof vi.fn>;
   upsertServer: ReturnType<typeof vi.fn>;
-  getServerById: ReturnType<typeof vi.fn>;
+  getOrganizationServer: ReturnType<typeof vi.fn>;
 };
 
 function makeDeps(): Fakes {
@@ -42,10 +42,11 @@ function makeDeps(): Fakes {
   // Sanctioned host attach (cinatra#1238) — defaults to a resolved bearer.
   const devAttachTwentyBearer = vi.fn(async () => ({ resolved: true, connectionId: "twenty-workspace" }));
   const upsertServer = vi.fn();
-  const getServerById = vi.fn(() => null);
+  const getOrganizationServer = vi.fn(async () => null);
   const deps = {
     registry: {
-      getServerById,
+      getOrganizationServer,
+      getServerById: () => null, // A legacy read must not supply the row.
       upsertServer,
       resolveBearer,
       nangoProviderConfigKey: "cinatra-external-mcp",
@@ -68,14 +69,14 @@ function makeDeps(): Fakes {
     },
     log: vi.fn(),
   } as unknown as TwentyDevSetupDeps;
-  return { deps, docker, resolveBearer, importNangoConnection, getNangoCredentials, devAttachTwentyBearer, upsertServer, getServerById };
+  return { deps, docker, resolveBearer, importNangoConnection, getNangoCredentials, devAttachTwentyBearer, upsertServer, getOrganizationServer };
 }
 
 function stubProbeStatus(status: number) {
   vi.stubGlobal("fetch", vi.fn(async () => ({ ok: status < 300, status }) as Response));
 }
 
-const EXISTING_ROW = { id: "twenty-workspace", nangoConnectionId: "twenty-workspace" } as never;
+const EXISTING_ROW = { id: "owner-org-row", nangoConnectionId: "twenty-workspace" } as never;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -179,17 +180,6 @@ describe("ensureTwentyBearerAttached", () => {
     expect(t.docker).not.toHaveBeenCalled();
   });
 
-  it("OLDER HOST without the dev-attach writer → soft not-working, no docker exec", async () => {
-    const t = makeDeps();
-    (t.deps.registry as { devAttachTwentyBearer?: unknown }).devAttachTwentyBearer = undefined;
-
-    const r = await ensureTwentyBearerAttached(t.deps, null);
-
-    expect(r).toMatchObject({ working: false, minted: false });
-    expect(r.note).toMatch(/dev-attach writer \(older host\)/);
-    expect(t.docker).not.toHaveBeenCalled();
-  });
-
   it("SECRET BOUNDARY: a throwing dev-attach writer whose message echoes the JWT → fixed 'attach-failed' note, never the raw message", async () => {
     const t = makeDeps();
     t.resolveBearer.mockResolvedValueOnce("stale-jwt");
@@ -224,9 +214,9 @@ describe("ensureTwentyBearerAttached", () => {
 });
 
 describe("autoSetupLocalTwenty", () => {
-  it("wires the workspace row with the Layer-B catalog allowlist and a minted bearer", async () => {
+  it("leaves row creation to the host attach", async () => {
     const t = makeDeps();
-    t.getServerById.mockReturnValueOnce(null); // first wire
+    t.getOrganizationServer.mockResolvedValueOnce(null); // first wire
     t.docker
       .mockReturnValueOnce({ code: 0, out: "" })
       .mockReturnValueOnce({ code: 0, out: JWT });
@@ -235,16 +225,8 @@ describe("autoSetupLocalTwenty", () => {
     const r = await autoSetupLocalTwenty(t.deps);
 
     expect(r.status).toBe("created");
-    expect(t.upsertServer).toHaveBeenCalledWith(
-      expect.objectContaining({
-        id: LOCAL_TWENTY.rowId,
-        serverUrl: LOCAL_TWENTY.mcpUrl,
-        scope: "workspace",
-        enabled: true,
-        allowedTools: null,
-        allowedCatalogTools: [...LOCAL_TWENTY.allowedCatalogTools],
-      }),
-    );
+    expect(t.getOrganizationServer).toHaveBeenCalledWith("twenty-workspace");
+    expect(t.upsertServer).not.toHaveBeenCalled();
   });
 
   it("container down → skipped with the compose profile hint", async () => {
@@ -273,9 +255,9 @@ describe("autoSetupLocalTwenty", () => {
     expect(t.upsertServer).not.toHaveBeenCalled();
   });
 
-  it("NEVER-THROW: a throwing getServerById yields a soft-fail status, not a rejection", async () => {
+  it("NEVER-THROW: a throwing getOrganizationServer yields a soft-fail status, not a rejection", async () => {
     const t = makeDeps();
-    t.getServerById.mockImplementationOnce(() => {
+    t.getOrganizationServer.mockImplementationOnce(() => {
       throw new Error("registry read failed");
     });
 
@@ -312,6 +294,17 @@ function surfacedText(t: Fakes, result: unknown): string {
 }
 
 describe("host-handed key (no docker in the instance)", () => {
+  it("reports a refused attach without creating a row", async () => {
+    const t = withoutDocker(makeDeps(), HANDED);
+    t.devAttachTwentyBearer.mockResolvedValueOnce({ resolved: false, connectionId: null });
+
+    expect(await autoSetupLocalTwenty(t.deps)).toEqual({
+      status: "skipped", reason: "No Twenty row created (attach-unresolved)",
+    });
+    expect(t.deps.log).toHaveBeenCalledWith(expect.stringContaining("No Twenty row created"));
+    expect(t.upsertServer).not.toHaveBeenCalled();
+  });
+
   it("NO DOCKER + HANDED KEY, first wire: attaches the handed key on the sanctioned road — no docker exec, no curl probe", async () => {
     const t = withoutDocker(makeDeps(), HANDED);
 
@@ -324,14 +317,13 @@ describe("host-handed key (no docker in the instance)", () => {
     expect(r.status).toBe("created");
     if (r.status !== "created") throw new Error("expected created");
     expect(r.detail).toContain("host-handed bearer attached");
-    expect(t.upsertServer).toHaveBeenCalledWith(
-      expect.objectContaining({ id: LOCAL_TWENTY.rowId, nangoConnectionId: "twenty-workspace", enabled: true }),
-    );
+    expect(t.getOrganizationServer).toHaveBeenCalledWith("twenty-workspace");
+    expect(t.upsertServer).not.toHaveBeenCalled();
   });
 
   it("NO DOCKER + HANDED KEY + an existing row whose bearer authenticates: REUSE — no attach, no duplicate", async () => {
     const t = withoutDocker(makeDeps(), HANDED);
-    t.getServerById.mockReturnValue(EXISTING_ROW);
+    t.getOrganizationServer.mockResolvedValue(EXISTING_ROW);
     t.resolveBearer.mockResolvedValueOnce(JWT);
     stubProbeStatus(200);
 
@@ -342,12 +334,12 @@ describe("host-handed key (no docker in the instance)", () => {
     expect(r.detail).toContain("bearer present");
     expect(t.devAttachTwentyBearer).not.toHaveBeenCalled();
     expect(t.docker).not.toHaveBeenCalled();
-    expect(t.upsertServer).toHaveBeenCalledWith(expect.objectContaining({ nangoConnectionId: "twenty-workspace" }));
+    expect(t.upsertServer).not.toHaveBeenCalled();
   });
 
   it("NO DOCKER + HANDED KEY + an existing row on an indeterminate probe: KEEP — no attach", async () => {
     const t = withoutDocker(makeDeps(), HANDED);
-    t.getServerById.mockReturnValue(EXISTING_ROW);
+    t.getOrganizationServer.mockResolvedValue(EXISTING_ROW);
     t.resolveBearer.mockResolvedValueOnce(JWT);
     stubProbeStatus(503);
 
@@ -360,7 +352,7 @@ describe("host-handed key (no docker in the instance)", () => {
 
   it("NO DOCKER + HANDED KEY + an existing row on a definite 401: ROTATE with the handed key, never a docker mint", async () => {
     const t = withoutDocker(makeDeps(), HANDED);
-    t.getServerById.mockReturnValue(EXISTING_ROW);
+    t.getOrganizationServer.mockResolvedValue(EXISTING_ROW);
     t.resolveBearer.mockResolvedValueOnce("stale-jwt");
     stubProbeStatus(401);
 
@@ -408,7 +400,7 @@ describe("host-handed key (no docker in the instance)", () => {
       (t) => t.devAttachTwentyBearer.mockResolvedValueOnce({ resolved: false, connectionId: null }),
       (t) => t.devAttachTwentyBearer.mockRejectedValueOnce(new Error(`nango 400 on payload {"apiKey":"${HANDED}"}`)),
       (t) => {
-        t.getServerById.mockReturnValue(EXISTING_ROW);
+        t.getOrganizationServer.mockResolvedValue(EXISTING_ROW);
         t.resolveBearer.mockResolvedValueOnce("stale-jwt");
         stubProbeStatus(401);
       },
@@ -423,7 +415,7 @@ describe("host-handed key (no docker in the instance)", () => {
       // attach, a throwing writer, a rotation), not only on a clean attach.
       const direct = withoutDocker(makeDeps(), HANDED);
       arrange(direct);
-      const outcome = await ensureTwentyBearerAttached(direct.deps, direct.deps.registry.getServerById(LOCAL_TWENTY.rowId), {
+      const outcome = await ensureTwentyBearerAttached(direct.deps, await direct.deps.registry.getOrganizationServer(LOCAL_TWENTY.serverKey), {
         handedApiKey: HANDED,
       });
 
@@ -531,7 +523,7 @@ describe("manifest: the host-handed key's env var", () => {
 // failure; every answer is read through the tool contract.
 // ---------------------------------------------------------------------------
 
-const WIRED_ROW = { id: "twenty-workspace", nangoConnectionId: "twenty-workspace", serverUrl: LOCAL_TWENTY.mcpUrl } as never;
+const WIRED_ROW = { id: "owner-org-row", nangoConnectionId: "twenty-workspace", serverUrl: LOCAL_TWENTY.mcpUrl } as never;
 const PERSON_OBJECT = "00000000-0000-4000-8000-0000000000a1";
 const COMPANY_OBJECT = "00000000-0000-4000-8000-0000000000b2";
 
@@ -579,7 +571,7 @@ function stubTwentyMcp(opts: { dataModel?: boolean; existing?: string[]; malform
 /** A first wire whose minted key resolves through the host's gated resolver afterwards. */
 function firstWireWithResolvableKey(): Fakes {
   const t = makeDeps();
-  t.getServerById.mockReturnValueOnce(null).mockReturnValue(WIRED_ROW);
+  t.getOrganizationServer.mockResolvedValueOnce(null).mockResolvedValue(WIRED_ROW);
   t.docker.mockReturnValueOnce({ code: 0, out: "" }).mockReturnValueOnce({ code: 0, out: JWT });
   t.resolveBearer.mockResolvedValue(JWT);
   return t;
@@ -608,7 +600,7 @@ describe("the connector's custom fields (twenty-connector#83)", () => {
     expect(twenty.calls.every((c) => c.url === LOCAL_TWENTY.mcpUrl && c.authorization === `Bearer ${JWT}`)).toBe(true);
     expect(t.resolveBearer).toHaveBeenCalledWith(WIRED_ROW);
     // The fields are made only once the row exists.
-    expect(t.upsertServer.mock.invocationCallOrder[0]).toBeLessThan(twenty.fetchMock.mock.invocationCallOrder[0]);
+    expect(t.devAttachTwentyBearer.mock.invocationCallOrder[0]).toBeLessThan(twenty.fetchMock.mock.invocationCallOrder[0]);
     if (r.status !== "created") throw new Error("expected created");
     expect(r.detail).toContain("custom fields: 7 present (7 created)");
   });
@@ -635,7 +627,7 @@ describe("the connector's custom fields (twenty-connector#83)", () => {
     expect(t.deps.log).not.toHaveBeenCalled();
   });
 
-  it("no working bearer: Twenty is asked nothing about fields and the status reads as before", async () => {
+  it("no key attached: reports no row and skips field provisioning", async () => {
     const t = makeDeps();
     (t.deps.nango.isNangoConfigured as ReturnType<typeof vi.fn>).mockReturnValue(false);
     t.resolveBearer.mockResolvedValue(JWT);
@@ -644,8 +636,9 @@ describe("the connector's custom fields (twenty-connector#83)", () => {
     const r = await autoSetupLocalTwenty(t.deps);
 
     expect(twenty.fetchMock).not.toHaveBeenCalled();
-    if (r.status !== "created") throw new Error("expected created");
-    expect(r.detail).not.toContain("custom fields");
+    expect(r).toMatchObject({ status: "skipped", reason: "No Twenty row created (nango-not-configured)" });
+    expect(t.deps.log).toHaveBeenCalledWith(expect.stringContaining("No Twenty row created"));
+    expect(t.upsertServer).not.toHaveBeenCalled();
   });
 
   it("a key without the data-model permission: one fixed hint is logged and the hook still wires the row", async () => {
@@ -655,7 +648,7 @@ describe("the connector's custom fields (twenty-connector#83)", () => {
     const r = await autoSetupLocalTwenty(t.deps);
 
     expect(r.status).toBe("created");
-    expect(t.upsertServer).toHaveBeenCalledTimes(1);
+    expect(t.upsertServer).not.toHaveBeenCalled();
     const lines = (t.deps.log as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]));
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatch(/^custom fields not checked \(metadata read failed\) — CRM lists read no members until/);

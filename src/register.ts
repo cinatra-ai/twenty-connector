@@ -34,8 +34,7 @@ const PACKAGE_NAME = "@cinatra-ai/twenty-connector";
 // setup-page connect/disconnect actions + viewer/connection surface — the
 // service's generic create/delete writers stay unbound here, least privilege).
 type HostExternalMcpRegistryShape = {
-  getServerById: TwentyConnectorHostDeps["getServerById"];
-  listServers: TwentyConnectorHostDeps["listServers"];
+  getOrganizationServer: TwentyConnectorHostDeps["getOrganizationServer"];
   resolveBearer: TwentyConnectorHostDeps["resolveBearer"];
   saveTwentyConnectionAction: TwentyConnectorHostDeps["saveTwentyConnectionAction"];
   disconnectTwentyConnectionAction: TwentyConnectorHostDeps["disconnectTwentyConnectionAction"];
@@ -76,8 +75,7 @@ function buildHostBoundDeps(ctx: ExtensionHostContext): TwentyConnectorHostDeps 
   const registry = () =>
     hostService<HostExternalMcpRegistryShape>(ctx, "@cinatra-ai/host:external-mcp-registry");
   return {
-    getServerById: (id) => registry().getServerById(id),
-    listServers: () => registry().listServers(),
+    getOrganizationServer: (key) => registry().getOrganizationServer(key),
     // IN-PROCESS bearer mint — trusted-path posture documented in ./deps
     // (the minted bearer never crosses a wire boundary). The person option is
     // forwarded only when given, so a worker call stays `resolveBearer(row)`.

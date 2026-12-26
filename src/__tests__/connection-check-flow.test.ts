@@ -25,7 +25,7 @@ import {
 import { checkTwentyConnectionAction } from "../actions";
 import { registerTwentyConnector, _resetTwentyDepsForTests } from "../deps";
 import type { TwentyConnectorHostDeps } from "../deps";
-import { TWENTY_WORKSPACE_ROW_ID } from "../twenty-mcp-call";
+import { TWENTY_SERVER_KEY } from "../twenty-mcp-call";
 
 /** Source text without block and line comments (a `//` after a colon, as in a URL, stays). */
 const stripComments = (text: string): string =>
@@ -144,9 +144,9 @@ describe("Check flow - the probe server action", () => {
     registerTwentyConnector({
       resolveViewerContext: async () => {
         log.push("viewer");
-        return { isAdmin: false, userId: "u1" };
+        return { managesOrganization: false, userId: "u1" };
       },
-      getServerById: (id: string) => {
+      getOrganizationServer: async (id: string) => {
         log.push(`row:${id}`);
         return row;
       },
@@ -157,7 +157,7 @@ describe("Check flow - the probe server action", () => {
     const log: string[] = [];
     register({ enabled: true, nangoConnectionId: "c1" }, log);
     expect(await checkTwentyConnectionAction()).toBe("connected");
-    expect(log).toEqual(["viewer", `row:${TWENTY_WORKSPACE_ROW_ID}`]);
+    expect(log).toEqual(["viewer", `row:${TWENTY_SERVER_KEY}`]);
   });
 
   it("answers disconnected when the row is gone or unbound", async () => {

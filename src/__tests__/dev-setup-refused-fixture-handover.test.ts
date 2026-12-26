@@ -4,11 +4,11 @@
 // install's connections for the instance's first administrator. A Twenty
 // connection an earlier boot made for the fixture account is handed to that
 // administrator through the host's GENERIC hand-over helper
-// (`helpers.reownRefusedFixtureConnection`): the hook names its own row and
+// (`helpers.reownRefusedFixtureConnection`): the hook names its server key and
 // answers the helper's key check with its own REST probe; the host resolves
 // the refused account and the new owner itself. These cases pin:
 //   - the hook asks for the hand-over FIRST, before any probe, reuse, mint or
-//     attach, and only for its own row;
+//     attach, and only for its server key;
 //   - the key check is the probe the host used to make (same request, same
 //     answers) and refuses an address the host's connect flow refused;
 //   - the four outcomes are logged in the words the host used, and the
@@ -42,8 +42,8 @@ function fakes(handOver?: unknown) {
   const upsertServer = vi.fn(() => record("upsertServer"));
   const deps = {
     registry: {
-      getServerById: vi.fn(() => {
-        record("getServerById");
+      getOrganizationServer: vi.fn(async () => {
+        record("getOrganizationServer");
         return null;
       }),
       upsertServer,
@@ -115,8 +115,8 @@ beforeEach(() => {
 });
 
 describe("the refused fixture account's connection: the hook asks the host to hand it over", () => {
-  it("asks for its OWN row, once, BEFORE any probe, reuse, mint or attach", async () => {
-    const { runDevSetup, LOCAL_TWENTY } = await loadHook();
+  it("names its server key, once, BEFORE any probe, reuse, mint or attach", async () => {
+    const { runDevSetup } = await loadHook();
     const handOver = vi.fn(async () => "no-owner");
     const t = fakes(handOver);
     handOver.mockImplementation(async () => {
@@ -127,12 +127,12 @@ describe("the refused fixture account's connection: the hook asks the host to ha
     const r = await runDevSetup(ctxOf(t));
 
     expect(handOver).toHaveBeenCalledTimes(1);
-    expect(handOver).toHaveBeenCalledWith({ serverId: LOCAL_TWENTY.rowId, checkKey: expect.any(Function) });
+    expect(handOver).toHaveBeenCalledWith({ serverId: "twenty-workspace", checkKey: expect.any(Function) });
     // The helper is called on the host's helpers object, so a helper written as a method keeps its receiver.
     expect(handOver.mock.contexts[0]).toBe(t.deps.helpers);
     expect(t.calls[0]?.name).toBe("handOver");
     expect(t.calls.map((c) => c.name)).toEqual(
-      expect.arrayContaining(["handOver", "probeDockerContainer", "getServerById", "dockerExecCapture", "devAttachTwentyBearer", "upsertServer"]),
+      expect.arrayContaining(["handOver", "probeDockerContainer", "getOrganizationServer", "dockerExecCapture", "devAttachTwentyBearer"]),
     );
     expect(r.status).toBe("created");
   });
@@ -200,7 +200,7 @@ describe("the refused fixture account's connection: the hook asks the host to ha
 
     expect(logged(t.log).some((l) => l.startsWith("could not hand the refused fixture account's Twenty connection over"))).toBe(true);
     expect(r.status).toBe("created");
-    expect(t.upsertServer).toHaveBeenCalledTimes(1);
+    expect(t.upsertServer).not.toHaveBeenCalled();
   });
 
   it("an older host without the helper: nothing is asked or logged, and the hook wires the row exactly as before", async () => {

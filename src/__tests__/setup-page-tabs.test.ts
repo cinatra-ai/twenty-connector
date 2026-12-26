@@ -1,17 +1,12 @@
 // Regression pins for the tabbed setup page (twenty-connector#57, epic
 // cinatra-ai/cinatra#1101 connector-setup-tabs rollout).
 //
-// The setup page is an async server component composed from
-// `@cinatra-ai/sdk-ui/*` primitives that this connector package does not
-// resolve in isolation (host-provided at build time; the repo's vitest
-// environment is plain "node" with no react-dom/jsdom — see
-// vitest.config.ts). Matching the sibling connectors' pattern (e.g.
-// google-calendar-connector's setup-page-review.test.ts), these pins assert
-// against the AUTHORED SOURCE of ../twenty-setup-impl.tsx: the file text is
-// the closest artifact this sandbox can exercise, and each assertion maps
-// 1:1 to one acceptance item on #57 so a regression names the exact ask.
+// Source checks cover the layout. The role cases stub the host UI.
 
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
+import * as React from "react";
+import { registerTwentyConnector, _resetTwentyDepsForTests } from "../deps";
+import { TwentyConnectorSetupImpl } from "../twenty-setup-impl";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -159,6 +154,7 @@ describe("setup-page — content mapping (each tab holds the right content, noth
     expect(block).toContain("Prerequisite");
     expect(block).toContain("Connect your workspace");
     expect(block).toContain("APIs &amp; Webhooks");
+    expect(block).toContain("One workspace for each organization");
   });
 
   it("the disconnect action stays scoped to the setup tab's status card, never appears in help", () => {
@@ -170,10 +166,6 @@ describe("setup-page — content mapping (each tab holds the right content, noth
 });
 
 describe("setup-page — pre-existing behavior preserved across the restructure", () => {
-  it("still gates the connect/update form on viewer.isAdmin (admin-only connect surface, unchanged)", () => {
-    expect(src).toContain("viewer.isAdmin");
-  });
-
   it("still surfaces the private-instance-URL advisory when connected", () => {
     expect(src).toContain("isPrivateUrl");
     expect(src).toContain("This instance URL is private");
@@ -187,5 +179,63 @@ describe("setup-page — pre-existing behavior preserved across the restructure"
   it("still gates the form on the connection service being ready", () => {
     expect(src).toContain("connectionServiceReady");
     expect(src).toContain("connection service is not configured");
+  });
+});
+
+// Inspect the server component's elements without mounting host UI components.
+vi.mock("@cinatra-ai/sdk-ui/connector-setup-page", () => ({ ConnectorSetupPage: "page" }));
+vi.mock("@cinatra-ai/sdk-ui/connector-setup-columns", () => ({ ConnectorSetupColumns: "columns" }));
+vi.mock("@cinatra-ai/sdk-ui/icons", () => ({ PlugConnected: "plug" }));
+vi.mock("@cinatra-ai/sdk-ui/tabs", () => ({
+  Tabs: "tabs", TabsContent: "content", TabsListRow: "row", TabsTrigger: "trigger",
+}));
+vi.mock("@cinatra-ai/sdk-ui/search-param-toast", () => ({ SearchParamToast: "toast" }));
+vi.mock("../twenty-connection-status", () => ({ TwentyConnectionStatus: "status" }));
+vi.mock("@cinatra-ai/design-primitives", () => ({
+  AlertDialog: "dialog", AlertDialogCancel: "cancel", AlertDialogContent: "content",
+  AlertDialogDescription: "description", AlertDialogFooter: "footer", AlertDialogHeader: "header",
+  AlertDialogTitle: "title", AlertDialogTrigger: "trigger", Button: "button", Input: "input",
+  FieldGroup: "group", Field: "field", FieldLabel: "label", FieldDescription: "description",
+}));
+
+describe("organization setup", () => {
+  afterEach(() => {
+    _resetTwentyDepsForTests();
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    { role: "manager", managesOrganization: true, isAdmin: false, connected: true },
+    { role: "manager without a workspace", managesOrganization: true, isAdmin: false, connected: false },
+    { role: "member", managesOrganization: false, isAdmin: false, connected: true },
+    { role: "platform administrator", managesOrganization: false, isAdmin: true, connected: true },
+    { role: "member without a workspace", managesOrganization: false, isAdmin: false, connected: false },
+  ])("shows the appropriate fields for a $role", async ({ managesOrganization, isAdmin, connected }) => {
+    vi.stubGlobal("React", React);
+    const row = connected
+      ? { id: "org-row", enabled: true, nangoConnectionId: "conn", serverUrl: "https://org.example/mcp" }
+      : null;
+    const getOrganizationServer = vi.fn(async () => row);
+    registerTwentyConnector({
+      resolveViewerContext: async () => ({ managesOrganization, isAdmin, userId: "viewer" }),
+      getOrganizationServer,
+      getServerById: () => row,
+      isConnectionServiceReady: () => true,
+      isPrivateUrl: () => false,
+    } as never);
+    const page = await TwentyConnectorSetupImpl();
+    const tabs = page.props.children.find((child) => child?.type === "tabs");
+    const columns = tabs.props.children.find((child) => child.props.value === "setup").props.children;
+    const fields = columns.props.fields;
+    if (managesOrganization) {
+      expect(fields.props.children).toContainEqual(expect.objectContaining({ type: "form" }));
+    } else {
+      expect(fields.type).toBe("p");
+      expect(fields.props.children).toBe(connected
+        ? "Connected to https://org.example. Only an administrator of your organization can change this connection."
+        : "Your organization has no Twenty workspace connected yet. Ask an administrator of your organization to connect one on this page.");
+    }
+    expect(getOrganizationServer).toHaveBeenCalledWith("twenty-workspace");
+    if (row) expect(columns.key).toBe(JSON.stringify([row.id, row.nangoConnectionId]));
   });
 });
