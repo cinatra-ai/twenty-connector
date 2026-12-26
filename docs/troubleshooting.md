@@ -20,11 +20,11 @@ where to go if the fix does not work.
 ## No Twenty workspace is connected
 
 - **Symptom:** A CRM action fails immediately with a configuration error
-  (`TwentyConfigError`), saying no enabled Twenty workspace is registered.
-- **Cause:** No Twenty connection has been created yet, or the connection you
-  expected is disabled.
-- **Fix:** Create or re-enable the connection — add your Twenty base URL and API
-  key (see the [quick start](./quick-start.md), Step 3).
+  (`TwentyConfigError`) for a missing or disabled workspace.
+- **Cause:** The organization has no enabled connection, or the call lacks a
+  person or organization.
+- **Fix:** Check the active organization and ask one of its administrators to
+  connect Twenty on the setup page (see the [quick start](./quick-start.md), Step 3).
 - **Diagnostics:** Confirm a connection for your workspace is registered, is
   enabled, and points at the base URL you intend (see the
   [quick start](./quick-start.md), Step 3, for where connections are registered).
@@ -75,12 +75,9 @@ where to go if the fix does not work.
 ## The wrong workspace is being used
 
 - **Symptom:** Actions land in a different Twenty workspace than you intended.
-- **Cause:** With multiple connections configured, the action targeted a
-  different connection than expected.
-- **Fix:** Direct the agent or workflow at the specific workspace you mean, and
-  confirm each connection's base URL is correct.
-- **Diagnostics:** Review the configured connections and which one the action
-  resolved to; verify the base URLs are not mixed up.
+- **Cause:** The call ran for a different organization or its workspace URL is wrong.
+- **Fix:** Select the intended organization and ask its administrator to verify
+  the base URL on the setup page.
 - **Escalation:** [Contact support](https://docs.cinatra.ai/resources/support/)
   if connection resolution does not match your configuration.
 

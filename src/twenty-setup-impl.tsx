@@ -3,7 +3,7 @@ import "server-only";
 // twenty-connector setup page implementation.
 //
 // User-facing connect surface for the Twenty CRM connector. Connecting the
-// instance-global Twenty workspace is an ADMIN action: the pasted API key is
+// organization's Twenty workspace is an ADMIN action: the pasted API key is
 // held ONLY by the host connect action (deps.saveTwentyConnectionAction), which
 // guards the URL, live-probes the key, imports it into the connection service
 // (Nango), and writes the external-MCP workspace row. The connector never sees
@@ -79,7 +79,7 @@ import {
   disconnectTwentyConnectionAction,
 } from "./actions";
 import { TWENTY_SETUP_FLASH_TOASTS } from "./setup-flash";
-import { TWENTY_WORKSPACE_ROW_ID } from "./twenty-mcp-call";
+import { TWENTY_SERVER_KEY } from "./twenty-mcp-call";
 import { isTwentyWorkspaceConnected, type SettledTwentyConnectionStatus } from "./connection-check";
 import { TwentyConnectionStatus } from "./twenty-connection-status";
 
@@ -91,12 +91,10 @@ export async function TwentyConnectorSetupImpl(props?: {
   void props; // outcome params are read client-side by <SearchParamToast>, not here.
   const deps = getTwentyDeps();
   const viewer = await deps.resolveViewerContext();
-  const row = deps.getServerById(TWENTY_WORKSPACE_ROW_ID);
+  const row = await deps.getOrganizationServer(TWENTY_SERVER_KEY);
   const connected = isTwentyWorkspaceConnected(row);
-  // The settled status this render read. It seeds the Check island and keys
-  // it: the island holds its status in client state, so a re-render with a
-  // new reading (a refresh after Connect or Disconnect) must remount it with
-  // that reading; a re-render with the same reading keeps it as it is.
+  // The form and the badge start fresh for another organization or connection.
+  const connectionKey = JSON.stringify([viewer.organizationId, row?.id, row?.nangoConnectionId]);
   const settledStatus: SettledTwentyConnectionStatus = connected ? "connected" : "disconnected";
   const instanceUrl = row ? row.serverUrl.replace(/\/mcp$/i, "") : null;
   const connectionServiceReady = deps.isConnectionServiceReady();
@@ -131,14 +129,15 @@ export async function TwentyConnectorSetupImpl(props?: {
           className="mt-6 data-[state=inactive]:hidden"
         >
           <ConnectorSetupColumns
+            key={connectionKey}
             conformanceId="connector-setup"
             state="ready"
             fields={
-              !viewer.isAdmin ? (
+              !viewer.managesOrganization ? (
                 <p className="rounded-panel border border-dashed border-line bg-surface-muted px-5 py-5 text-sm text-muted-foreground">
                   {connected
-                    ? `Connected to ${instanceUrl}. Only an administrator can change this connection.`
-                    : "A Twenty workspace has not been connected yet. Ask an administrator to connect one on this page."}
+                    ? `Connected to ${instanceUrl}. Only an administrator of your organization can change this connection.`
+                    : "Your organization has no Twenty workspace connected yet. Ask an administrator of your organization to connect one on this page."}
                 </p>
               ) : (
                 <div className="flex flex-col gap-4">
@@ -292,12 +291,11 @@ export async function TwentyConnectorSetupImpl(props?: {
             </p>
           </div>
           <div>
-            <h3 className="mb-1 text-sm font-semibold text-foreground">One workspace, instance-wide</h3>
+            <h3 className="mb-1 text-sm font-semibold text-foreground">One workspace for each organization</h3>
             <p className="text-sm leading-6 text-muted-foreground">
-              This connector holds a single, instance-global Twenty workspace
-              connection — not a per-user connection. Only an administrator
-              can connect, update, or disconnect it; everyone else sees its
-              current status here.
+              Each organization connects its own Twenty workspace. Only an
+              administrator of the organization can connect, update, or
+              disconnect it; everyone else sees its current status here.
             </p>
           </div>
         </TabsContent>

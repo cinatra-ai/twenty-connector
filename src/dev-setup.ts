@@ -24,7 +24,7 @@
 // earlier boot made for the fixture account is handed to that administrator
 // FIRST, before this hook reuses, mints or attaches anything: the hook asks the
 // host's generic hand-over helper (`helpers.reownRefusedFixtureConnection`)
-// for its own row and answers the helper's key check with the same REST probe
+// for its server key and answers the helper's key check with the same REST probe
 // the reuse step uses. An older host that does not offer the helper still
 // hands the connection over itself before the hooks run, so then the hook
 // does nothing here.
@@ -66,19 +66,7 @@ export const LOCAL_TWENTY = {
   containerName: "cinatra-twenty-1",
   serverUrl: "http://localhost:3300",
   mcpUrl: "http://localhost:3300/mcp",
-  rowId: "twenty-workspace",
-  rowLabel: "Twenty CRM (local dev)",
-  // Layer B catalog allowlist — the shared read-tool allowlist. Kept in
-  // lockstep with the host's production UI connect flow (the host's
-  // `TWENTY_LAYER_B_CATALOG_TOOLS` in external-mcp-registry.ts) so the dev
-  // docker-mint path and the setup-page connect flow wire identical rows.
-  allowedCatalogTools: [
-    "find_companies",
-    "find_people",
-    "find_one_company",
-    "find_one_person",
-    "get_views",
-  ] as string[],
+  serverKey: "twenty-workspace",
 } as const;
 
 const TWENTY_DEV_API_KEY_NAME = "cinatra-dev-auto";
@@ -90,7 +78,7 @@ export type TwentyKeyCheck = "ok" | "unauthorized" | "unreachable";
  * The host's generic hand-over of an install-made connection that the
  * development fixture account REFUSED on this boot owns (cinatra#4137). The
  * host resolves the refused fixture account and the first administrator it
- * adopted itself; the hook names only its own server row and how to check the
+ * adopted itself; the hook names only its own server key and how to check the
  * stored key. Self-declared and OPTIONAL: the connector compiles against the
  * PUBLISHED SDK, which may not carry this helper, so it is feature-detected.
  */
@@ -99,18 +87,12 @@ export type RefusedFixtureHandOver = (input: {
   checkKey: (input: { apiKey: string; serverUrl: string }) => Promise<TwentyKeyCheck>;
 }) => Promise<string>;
 
+type TwentyServer = Parameters<HostExternalMcpRegistryService["resolveBearer"]>[0];
+
 export type TwentyDevSetupDeps = {
-  registry: Pick<HostExternalMcpRegistryService, "getServerById" | "upsertServer" | "resolveBearer" | "nangoProviderConfigKey"> & {
-    /**
-     * DEV-ONLY sanctioned Twenty bearer attach (cinatra#1238). Self-declared
-     * OPTIONAL — the connector compiles against the PUBLISHED SDK, which does not
-     * yet carry this host-local member, so it is typeof-guarded at the call site
-     * (an older host without it degrades to a not-working hint). The host writer
-     * imports the minted key through `saveTwentyConnection` (which seeds the
-     * `externalMcp` connection identity + grant the bearer RESOLVER's use-gate
-     * requires) and verifies the gated resolver mints a bearer.
-     */
-    devAttachTwentyBearer?: (input: {
+  registry: Pick<HostExternalMcpRegistryService, "resolveBearer" | "nangoProviderConfigKey"> & {
+    getOrganizationServer: (serverKey: string) => Promise<TwentyServer | null>;
+    devAttachTwentyBearer: (input: {
       instanceUrl: string;
       apiKey: string;
     }) => Promise<{ resolved: boolean; connectionId: string | null }>;
@@ -161,7 +143,7 @@ export type TwentyBearerOutcome = {
  */
 export async function ensureTwentyBearerAttached(
   deps: TwentyDevSetupDeps,
-  existing: ReturnType<HostExternalMcpRegistryService["getServerById"]>,
+  existing: TwentyServer | null,
   opts: { handedApiKey?: string | null } = {},
 ): Promise<TwentyBearerOutcome> {
   const prior = existing?.nangoConnectionId ?? null;
@@ -222,21 +204,13 @@ export async function ensureTwentyBearerAttached(
   //    `externalMcp` connection-identity row + workspace grant were never seeded,
   //    so agents 401. The dev-only host writer runs `saveTwentyConnection` (live
   //    probe -> foreign-identity preflight -> Nango import + readback -> row
-  //    upsert -> identity + grant seed), bound to the seeded dev actor, and
+  //    upsert -> identity + grant seed), for the install owner's organization, and
   //    VERIFIES the gated resolver actually mints a bearer — an honest `resolved`.
   const providerConfigKey = deps.registry.nangoProviderConfigKey;
   if (!providerConfigKey) {
     return { nangoConnectionId: prior, working: false, minted: false, note: "registry provider key unpublished (older host)" };
   }
   const attach = deps.registry.devAttachTwentyBearer;
-  if (typeof attach !== "function") {
-    return {
-      nangoConnectionId: prior,
-      working: false,
-      minted: false,
-      note: "host does not publish the twenty dev-attach writer (older host)",
-    };
-  }
   if (handed) {
     // The install minted this key on the machine (docker is unavailable here):
     // attach it on the SAME sanctioned road the docker mint uses.
@@ -331,6 +305,16 @@ function withoutTrailingSlashes(value: string): string {
   return value.slice(0, end);
 }
 
+/** Whether a stored workspace is the local stack this hook sets up. */
+function isLocalWorkspace(serverUrl: string): boolean {
+  try {
+    const url = new URL(serverUrl);
+    return LOOPBACK_HOSTS.has(url.hostname) && url.port === new URL(LOCAL_TWENTY.serverUrl).port;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The REST base of the Twenty instance a row's MCP address points at, under the
  * rule the host's connect flow applies to an instance address: http only on a
@@ -389,7 +373,7 @@ export async function handOverRefusedFixtureConnection(
   if (typeof handOver !== "function") return null;
   let outcome: string;
   try {
-    outcome = await handOver({ serverId: LOCAL_TWENTY.rowId, checkKey: checkTwentyKey });
+    outcome = await handOver({ serverId: LOCAL_TWENTY.serverKey, checkKey: checkTwentyKey });
   } catch {
     outcome = "failed";
   }
@@ -421,7 +405,7 @@ export async function provisionTwentyConnectorFields(
 ): Promise<string> {
   let apiKey: string | null = null;
   try {
-    const row = deps.registry.getServerById(LOCAL_TWENTY.rowId);
+    const row = await deps.registry.getOrganizationServer(LOCAL_TWENTY.serverKey);
     apiKey = row ? await deps.registry.resolveBearer(row) : null;
   } catch {
     apiKey = null;
@@ -465,10 +449,10 @@ export async function autoSetupLocalTwenty(deps: TwentyDevSetupDeps): Promise<Ex
   // first administrator BEFORE anything below reuses, mints or attaches a key.
   await handOverRefusedFixtureConnection(deps);
 
-  // NEVER-THROW boundary: probeDockerContainer / probeHttp / getServerById are
+  // NEVER-THROW boundary: probeDockerContainer / probeHttp / getOrganizationServer are
   // host helpers that may throw; a throw here must yield a soft-fail status, not
   // reject the hook. Fixed reason label only (SECRET BOUNDARY — no raw error).
-  let existing: ReturnType<HostExternalMcpRegistryService["getServerById"]>;
+  let existing: TwentyServer | null;
   // The host-handed key applies ONLY when the docker probe fails (no docker in
   // the instance). With docker present the docker road runs unchanged and the
   // handed key is ignored.
@@ -491,52 +475,38 @@ export async function autoSetupLocalTwenty(deps: TwentyDevSetupDeps): Promise<Ex
       };
     }
 
-    existing = deps.registry.getServerById(LOCAL_TWENTY.rowId);
+    existing = await deps.registry.getOrganizationServer(LOCAL_TWENTY.serverKey);
   } catch {
     return { status: "error", reason: "dev-setup-probe-failed" };
+  }
+  // Another workspace keeps its connection, and its key is not used locally.
+  if (existing && !isLocalWorkspace(existing.serverUrl)) {
+    return { status: "skipped", reason: "The organization is connected to a workspace that is not the local one" };
   }
 
   // Auto-mint + attach a working bearer (reuse-first, soft-fail).
   const bearer = await ensureTwentyBearerAttached(deps, existing, { handedApiKey });
 
-  try {
-    deps.registry.upsertServer({
-      id: LOCAL_TWENTY.rowId,
-      label: LOCAL_TWENTY.rowLabel,
-      serverUrl: LOCAL_TWENTY.mcpUrl,
-      nangoConnectionId: bearer.nangoConnectionId,
-      scope: "workspace",
-      orgId: null,
-      userId: null,
-      enabled: true,
-      // Layer A: leave native MCP tools unfiltered — `execute_tool`,
-      // `get_tool_catalog`, `learn_tools`, `load_skills`, `search_help_center`
-      // are all safe at this phase.
-      allowedTools: null,
-      // Layer B: curated catalog allowlist. The host proxy enforces this on
-      // every execute_tool.
-      allowedCatalogTools: [...LOCAL_TWENTY.allowedCatalogTools],
-    });
-  } catch {
-    // SECRET BOUNDARY: a fixed label only — a raw upsert error message could
-    // echo the row's bearer/connection payload into deps.log(...).
-    return {
-      status: "error",
-      reason: "server-upsert-failed",
-    };
-  }
-
-  // Surface a hint whenever there is still no WORKING bearer (the connector
-  // would 401) — including a stale connection id that is unresolvable because
-  // Nango is not configured.
   if (!bearer.working) {
-    deps.log(
-      bearer.note === "nango-not-configured"
-        ? "row wired but no working bearer: Nango is not configured. " +
-            "Run `cinatra setup nango`; the next dev boot auto-mints + attaches a Twenty API key."
-        : `row wired but bearer auto-attach did not complete (${bearer.note ?? "unknown"}). ` +
-            "Agents get 401 until a key attaches; re-run once Twenty has finished booting.",
-    );
+    // An attach that did not complete may still have written the row.
+    let current = existing;
+    let read = true;
+    try {
+      current ??= await deps.registry.getOrganizationServer(LOCAL_TWENTY.serverKey);
+    } catch {
+      read = false;
+    }
+    const state = current
+      ? "The Twenty row has no working bearer"
+      : read
+        ? "No Twenty row exists"
+        : "No working Twenty bearer was attached";
+    const reason = `${state} (${bearer.note ?? "unknown"})`;
+    const hint = bearer.note === "nango-not-configured"
+      ? "Nango is not configured. Run `cinatra setup nango` and retry."
+      : "Retry once Twenty has finished booting.";
+    deps.log(`${reason}. ${hint}`);
+    if (!current) return { status: "skipped", reason };
   }
 
   // cinatra-ai/twenty-connector#83: the custom fields, once a working key exists.
@@ -553,10 +523,7 @@ export async function autoSetupLocalTwenty(deps: TwentyDevSetupDeps): Promise<Ex
   return {
     status: existing ? "already-wired" : "created",
     siteUrl: LOCAL_TWENTY.serverUrl,
-    detail:
-      `row ${LOCAL_TWENTY.rowId} ${existing ? "refreshed" : "created"} ` +
-      `(${LOCAL_TWENTY.allowedCatalogTools.length} catalog tools allowed; ${bearerNote}` +
-      `${fieldsNote ? `; ${fieldsNote}` : ""})`,
+    detail: `${bearerNote}${fieldsNote ? `; ${fieldsNote}` : ""}`,
   };
 }
 
@@ -569,13 +536,13 @@ function resolveImpl(ctx: ExtensionDevSetupContext, capability: string): unknown
   return ctx.capabilities.resolveProviders(capability)[0]?.impl ?? null;
 }
 
-function isRegistryService(impl: unknown): impl is HostExternalMcpRegistryService {
-  const c = impl as Partial<HostExternalMcpRegistryService> | null;
+function isRegistryService(impl: unknown): impl is TwentyDevSetupDeps["registry"] {
+  const c = impl as Partial<TwentyDevSetupDeps["registry"]> | null;
   return (
     !!c &&
     typeof c === "object" &&
-    typeof c.getServerById === "function" &&
-    typeof c.upsertServer === "function" &&
+    typeof c.getOrganizationServer === "function" &&
+    typeof c.devAttachTwentyBearer === "function" &&
     typeof c.resolveBearer === "function"
   );
 }

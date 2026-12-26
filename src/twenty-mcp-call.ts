@@ -1,7 +1,7 @@
 import "server-only";
 
 // Server-side helper for issuing a single MCP `execute_tool` call against the
-// live Twenty MCP server (`/mcp`), resolving the workspace-scope row +
+// live Twenty MCP server (`/mcp`), resolving the organization's row +
 // upstream bearer from the external MCP registry READ surface on the
 // host-bound deps slot (cinatra#172 Stage H4 — bound at serverEntry
 // activation by `register(ctx)` adapting
@@ -26,24 +26,13 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 
 import { getTwentyDeps, type ExternalMcpServerRecordShape } from "./deps";
-import { twentyRestBaseOf } from "./dev-setup";
+import { LOCAL_TWENTY, twentyRestBaseOf } from "./dev-setup";
 import { readEntries, readToolOutput as readContractToolOutput } from "./twenty-tool-contract.mjs";
 
-export const TWENTY_WORKSPACE_ROW_ID = "twenty-workspace";
+export const TWENTY_SERVER_KEY = LOCAL_TWENTY.serverKey;
 
-/** Resolve the live Twenty workspace row by id, or null if the dev-auto-setup
- *  hook hasn't inserted it yet. */
-export function getTwentyRow(): ExternalMcpServerRecordShape | null {
-  const byId = getTwentyDeps().getServerById(TWENTY_WORKSPACE_ROW_ID);
-  if (byId) return byId;
-  // Fallback: if the operator named the row differently, find any enabled
-  // workspace-scope row whose label starts with "Twenty" — useful in mixed
-  // deployments without being too permissive.
-  return (
-    getTwentyDeps()
-      .listServers()
-      .find((r) => r.enabled && r.scope === "workspace" && /twenty/i.test(r.label)) ?? null
-  );
+export function getTwentyRow(): Promise<ExternalMcpServerRecordShape | null> {
+  return getTwentyDeps().getOrganizationServer(TWENTY_SERVER_KEY);
 }
 
 export class TwentyMcpError extends Error {
@@ -79,17 +68,16 @@ type ToolsCallResult = {
  * gate, today's call `resolveBearer(row)` byte for byte. "person": the list
  * methods (cinatra#3562, R66): `resolveBearer(row, { forPerson: true })`, which
  * the host decides for the person running the step, on the connection as
- * shared with them, and refuses by name. An older host ignores the second
- * argument, so the call then takes the worker gate.
+ * shared with them, and refuses by name.
  */
 export type TwentyCallMode = "worker" | "person";
 
 /** The live, enabled Twenty row, or a TwentyConfigError. */
-function liveTwentyRow(): ExternalMcpServerRecordShape {
-  const row = getTwentyRow();
+async function liveTwentyRow(): Promise<ExternalMcpServerRecordShape> {
+  const row = await getTwentyRow();
   if (!row) {
     throw new TwentyConfigError(
-      "Twenty workspace row not configured — run the dev-auto-setup hook or call `setup-page` to register one.",
+      "Your organization has no connected Twenty workspace. One of its administrators can connect one on the setup page.",
     );
   }
   if (!row.enabled) {
@@ -120,7 +108,7 @@ export async function executeTwentyMcpTool(
   toolArguments: Record<string, unknown>,
   mode: TwentyCallMode = "worker",
 ): Promise<ToolsCallResult> {
-  const row = liveTwentyRow();
+  const row = await liveTwentyRow();
 
   const bearer = await bearerFor(row, mode);
   const headers: Record<string, string> = {
@@ -212,7 +200,7 @@ export async function getTwentyRest(
   path: string,
   mode: TwentyCallMode = "worker",
 ): Promise<{ status: number; body: unknown }> {
-  const row = liveTwentyRow();
+  const row = await liveTwentyRow();
   let base: string;
   try {
     const trimmed = String(row.serverUrl ?? "").trim().replace(/\/+$/, "");

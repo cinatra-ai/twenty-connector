@@ -61,9 +61,8 @@ has modelled in Twenty.
 
 ## Multiple workspaces
 
-If you connected more than one Twenty workspace, each is an independent target.
-Direct an agent or workflow at the specific workspace you mean, and Cinatra
-resolves the right connection and token at call time.
+Each organization connects one Twenty workspace. Cinatra uses the organization
+of the call to select the workspace and API key.
 
 ## Typical patterns
 

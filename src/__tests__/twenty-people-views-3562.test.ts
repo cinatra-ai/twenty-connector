@@ -9,6 +9,7 @@
 // namespace, so a name it does not export reads as undefined (a failed case,
 // never a load failure).
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as contract from "../twenty-tool-contract.mjs";
 
@@ -44,7 +45,7 @@ const pad = (n: number) => String(n).padStart(4, "0");
 type View = { id: string; name: string; type: string; objectMetadataId: string };
 type Filter = { id: string; viewId: string; fieldMetadataId: string; operand: string; value: unknown };
 
-function fakeTwenty() {
+function fakeTwenty(workspaceId = "default", companyField = COMPANY_INLISTS) {
   const state = {
     personViews: [] as View[],
     companyViews: [] as View[],
@@ -93,7 +94,7 @@ function fakeTwenty() {
         { id: PERSON_OBJ, nameSingular: "person", labelSingular: "Person", labelPlural: "People" },
         { id: COMPANY_OBJ, nameSingular: "company", labelSingular: "Company", labelPlural: "Companies" },
       ];
-      return args.id ? all.filter((o) => o.id === args.id) : all;
+      return (args.id ? all.filter((o) => o.id === args.id) : all).map((o) => ({ ...o, workspaceId }));
     }
     if (tool === "get_field_metadata") {
       if (args.id) {
@@ -104,7 +105,7 @@ function fakeTwenty() {
         const extra = Array.from({ length: state.personFieldCount }, (_, i) => ({ id: `fld-x-${i}`, name: `x${i}`, type: "TEXT" }));
         return [{ id: PERSON_INLISTS, name: "inLists", type: "ARRAY" }, ...extra];
       }
-      return [{ id: COMPANY_INLISTS, name: "inLists", type: "ARRAY" }];
+      return [{ id: companyField, name: "inLists", type: "ARRAY" }];
     }
     if (tool === "get_view_filters") {
       const n = (state.filterReads[args.viewId] = (state.filterReads[args.viewId] ?? 0) + 1);
@@ -177,7 +178,7 @@ function fakeTwenty() {
     companyView(name: string, slug?: string) {
       const id = `cv-${pad((n += 1))}`;
       state.companyViews.push({ id, name, type: "TABLE", objectMetadataId: COMPANY_OBJ });
-      if (slug) state.filters.push({ id: `f-${id}`, viewId: id, fieldMetadataId: COMPANY_INLISTS, operand: "CONTAINS", value: slug });
+      if (slug) state.filters.push({ id: `f-${id}`, viewId: id, fieldMetadataId: companyField, operand: "CONTAINS", value: slug });
       return id;
     },
     person(extra: any = {}) {
@@ -207,12 +208,11 @@ async function load(row: any = ROW): Promise<any> {
   const deps: any = await import("../deps");
   resolveBearer = vi.fn(async () => "bearer-1");
   deps.registerTwentyConnector({
-    getServerById: (id: string) => (id === row.id ? row : null),
-    listServers: () => [row],
+    getOrganizationServer: async (id: string) => (id === row.id ? row : null),
     resolveBearer,
     saveTwentyConnectionAction: async () => undefined,
     disconnectTwentyConnectionAction: async () => undefined,
-    resolveViewerContext: async () => ({ isAdmin: false, userId: null }),
+    resolveViewerContext: async () => ({ managesOrganization: false, userId: null }),
     isConnectionServiceReady: () => true,
     isPrivateUrl: () => false,
   });
@@ -226,6 +226,67 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+describe("organization connections", () => {
+  it.each(["sequential", "concurrent"])("isolates %s workspace, list, view and field reads", async (order) => {
+    const context = new AsyncLocalStorage<"a" | "b">();
+    const row = (org: string) => ({
+      ...ROW, id: `row-${org}`, scope: "org", orgId: org,
+      serverUrl: `https://${org}.example.com/mcp`, nangoConnectionId: `key-${org}`,
+    });
+    const deps = await import("../deps");
+    deps.registerTwentyConnector({
+      getOrganizationServer: async (key: string) => key === "twenty-workspace" ? row(context.getStore()!) : null,
+      getServerById: () => row("a"),
+      resolveBearer: async (server: ReturnType<typeof row>) => server.nangoConnectionId,
+    } as never);
+    const { twentyConnector: connector } = await import("../twenty-connector");
+    const servers = { a: fakeTwenty("a", "company-a"), b: fakeTwenty("b", "company-b") };
+    vi.stubGlobal("fetch", (url: string, init: RequestInit) =>
+      servers[context.getStore()!].fetchMock(url, init));
+    const read = (org: "a" | "b") => context.run(org, async () => {
+      const server = servers[org];
+      const id = server.personView(org);
+      for (let i = 1; i < 100; i++) server.personView(`View ${i}`);
+      server.state.filters.push({ id: "f", viewId: id, fieldMetadataId: FLD_JOB, operand: "IS", value: "CTO" });
+      server.person({ id: org });
+      server.companyView(`company-${org}`, org);
+
+      expect(await connector.describeWorkspace()).toEqual({ workspaceId: org });
+      expect(await connector.searchLists({ query: org })).toEqual(expect.arrayContaining([
+        expect.objectContaining({ name: org }), expect.objectContaining({ name: `company-${org}` }),
+      ]));
+      expect(await connector.getList({ id })).toMatchObject({ name: org });
+      expect(await connector.getListMembers({ listId: id })).toEqual({ contactIds: [org], accountIds: [] });
+      expect(server.gets().length).toBeGreaterThan(0);
+      expect(server.tools("get_field_metadata")).toContainEqual(expect.objectContaining({ id: FLD_JOB }));
+      for (const [url, init] of server.fetchMock.mock.calls) {
+        expect(new URL(url).origin).toBe(`https://${org}.example.com`);
+        expect(init.headers.authorization).toBe(`Bearer key-${org}`);
+      }
+    });
+    if (order === "concurrent") await Promise.all([read("a"), read("b")]);
+    else {
+      await read("a");
+      await read("b");
+    }
+  });
+
+  it("refuses a missing organization row even with another Twenty workspace available", async () => {
+    const deps = await import("../deps");
+    deps.registerTwentyConnector({
+      getOrganizationServer: async () => null,
+      getServerById: () => null,
+      listServers: () => [ROW],
+      resolveBearer: async () => "foreign",
+    } as never);
+    const { twentyConnector } = await import("../twenty-connector");
+    await expect(twentyConnector.describeWorkspace()).rejects.toThrow(
+      "Your organization has no connected Twenty workspace. One of its administrators can connect one on the setup page.",
+    );
+    expect(t.fetchMock).not.toHaveBeenCalled();
+  });
 });
 
 const errOf = async (p: Promise<unknown>) => {
