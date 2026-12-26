@@ -359,21 +359,7 @@ export const twentyConnector: CrmConnector & DescribesWorkspace = {
     const types: RecordType[] = objectType ? [objectType] : ["contact", "account"];
     const out: CrmList[] = [];
     for (const type of types) {
-      if (type === "contact") {
-        out.push(...(await personLists(lowered)));
-        continue;
-      }
-      // Company lists (unchanged): fail closed before reading views — the list field's id comes from the object
-      // metadata (listFieldId throws when the metadata names no person and company objects); a type whose
-      // `inLists` field is not provisioned has no lists.
-      if (!(await listFieldId(type))) continue;
-      const views = await readViews(type);
-      if (viewsAtCeiling(views)) throw viewsCeilingError(type);
-      for (const view of views) {
-        if (lowered && !view.name.toLowerCase().includes(lowered)) continue;
-        const list = await listOf(view, type);
-        if (list) out.push(list);
-      }
+      out.push(...(await listsFor(type, lowered)));
     }
     return out;
   },
@@ -388,7 +374,7 @@ export const twentyConnector: CrmConnector & DescribesWorkspace = {
     // Not a person view: the company road, as before.
     const views = await readViews("account");
     const company = views.find((v) => v.id === id);
-    if (company) return listOf(company, "account");
+    if (company) return listOf(company, await listFieldId("account"));
     // Not found: when the company answer held the ceiling, the list may be a view get_views left out, so the
     // miss is no answer. The person list is complete (readPersonViews).
     if (viewsAtCeiling(views)) throw viewsCeilingError("account");
@@ -407,7 +393,7 @@ export const twentyConnector: CrmConnector & DescribesWorkspace = {
         `cannot create a list of ${OBJECTS[input.objectType].nameSingular} records — the "${LIST_FIELD}" field is not provisioned in Twenty`,
       );
     }
-    const existing = await this.searchLists({ query: "", objectType: input.objectType });
+    const existing = await listsFor(input.objectType, "", fieldId);
     if (existing.some((l) => l.slug === slug)) {
       throw new TwentyMcpError(-32602, `a list with slug "${slug}" already exists`);
     }
@@ -444,7 +430,7 @@ export const twentyConnector: CrmConnector & DescribesWorkspace = {
         if (viewsAtCeiling(views)) throw viewsCeilingError("account");
         return { contactIds: [], accountIds: [] };
       }
-      const list = await listOf(company, "account");
+      const list = await listOf(company, await listFieldId("account"));
       if (!list) return { contactIds: [], accountIds: [] };
       const records = await findAll<{ id: string }>("account", membershipFilter(list.slug), limit, "person");
       return { contactIds: [], accountIds: records.map((r) => r.id) };
@@ -661,12 +647,29 @@ async function personListOf(view: TwentyView, labels: ViewLabels | null): Promis
   return { id: view.id, slug: await personSlugOf(view.id, await listFieldId("contact")), name, objectType: "contact" };
 }
 
+async function listsFor(type: RecordType, lowered: string, knownFieldId?: string): Promise<CrmList[]> {
+  if (type === "contact") return personLists(lowered, knownFieldId);
+
+  // Check the company field before reading views. Without it there are no company lists.
+  const fieldId = knownFieldId ?? await listFieldId(type);
+  if (!fieldId) return [];
+  const views = await readViews(type);
+  if (viewsAtCeiling(views)) throw viewsCeilingError(type);
+  const out: CrmList[] = [];
+  for (const view of views) {
+    if (lowered && !view.name.toLowerCase().includes(lowered)) continue;
+    const list = await listOf(view, fieldId);
+    if (list) out.push(list);
+  }
+  return out;
+}
+
 /**
  * Every people list whose rendered name holds `lowered` (all of them for ""), in get_views order (S12): the
  * listed types, then the rendered names, then the query; the slug is read last, only for the views kept, under
  * one read of the list field's id.
  */
-async function personLists(lowered: string): Promise<CrmList[]> {
+async function personLists(lowered: string, knownFieldId?: string): Promise<CrmList[]> {
   const views = await readPersonViews();
   const labels = await personLabels(views);
   const kept: { view: TwentyView; name: string }[] = [];
@@ -677,7 +680,7 @@ async function personLists(lowered: string): Promise<CrmList[]> {
     kept.push({ view, name });
   }
   if (kept.length === 0) return [];
-  const fieldId = await listFieldId("contact");
+  const fieldId = knownFieldId ?? await listFieldId("contact");
   const out: CrmList[] = [];
   for (const { view, name } of kept) {
     out.push({ id: view.id, slug: await personSlugOf(view.id, fieldId), name, objectType: "contact" });
@@ -686,8 +689,7 @@ async function personLists(lowered: string): Promise<CrmList[]> {
 }
 
 /** The company list a view is, or null when the view carries no `inLists CONTAINS` filter. */
-async function listOf(view: TwentyView, objectType: RecordType): Promise<CrmList | null> {
-  const fieldId = await listFieldId(objectType);
+async function listOf(view: TwentyView, fieldId: string | null): Promise<CrmList | null> {
   if (!fieldId) return null;
   const filters = readArrayAnswer(
     "get_view_filters",
@@ -696,34 +698,25 @@ async function listOf(view: TwentyView, objectType: RecordType): Promise<CrmList
   );
   const slug = readListSlug(filters, fieldId, twentyMcpError);
   if (!slug) return null;
-  return { id: view.id, slug, name: view.name, objectType };
+  return { id: view.id, slug, name: view.name, objectType: "account" };
 }
 
-// The `inLists` field id of each object, read once per process from
-// get_object_metadata and get_field_metadata. A missing field is not cached,
-// so a field provisioned later is found on the next call.
-const listFieldIds: Partial<Record<RecordType, string>> = {};
-let objectIds: { contact: string; account: string } | null = null;
-
+// The connected workspace can change between calls, so each operation reads its own object and field ids.
 async function listFieldId(objectType: RecordType): Promise<string | null> {
-  const cached = listFieldIds[objectType];
-  if (cached) return cached;
-  if (!objectIds) {
-    objectIds = readObjectIds(
-      readArrayAnswer(
-        "get_object_metadata",
-        await callTool("get_object_metadata", getObjectMetadataArgs(), "person"),
-        twentyMcpError,
-      ),
+  const ids = readObjectIds(
+    readArrayAnswer(
+      "get_object_metadata",
+      await callTool("get_object_metadata", getObjectMetadataArgs(), "person"),
       twentyMcpError,
-    );
-    if (!objectIds) {
-      throw new TwentyMcpError(-32603, "Twenty object metadata names no person and company objects");
-    }
+    ),
+    twentyMcpError,
+  );
+  if (!ids) {
+    throw new TwentyMcpError(-32603, "Twenty object metadata names no person and company objects");
   }
   const fields = readArrayAnswer(
     "get_field_metadata",
-    await callTool("get_field_metadata", getFieldMetadataArgs(objectIds[objectType]), "person"),
+    await callTool("get_field_metadata", getFieldMetadataArgs(ids[objectType]), "person"),
     twentyMcpError,
   );
   // An answer at Twenty's ceiling may leave the field out: a null id must mean "not provisioned".
@@ -735,14 +728,5 @@ async function listFieldId(objectType: RecordType): Promise<string | null> {
       `get_field_metadata answered ${fields.length} ${OBJECTS[objectType].nameSingular} fields, its ceiling of ${FIELD_METADATA_LIMIT}`,
     );
   }
-  const fieldId = readListFieldId(fields, twentyMcpError);
-  if (fieldId) listFieldIds[objectType] = fieldId;
-  return fieldId;
-}
-
-/** Forget the cached object and field ids (tests). */
-export function _resetTwentyListCache(): void {
-  objectIds = null;
-  delete listFieldIds.contact;
-  delete listFieldIds.account;
+  return readListFieldId(fields, twentyMcpError);
 }
