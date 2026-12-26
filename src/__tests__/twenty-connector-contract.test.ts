@@ -6,8 +6,7 @@
 // `{ success, message, result }`, view and metadata tools bare, writes
 // `result: { id }`, failures `{ success: false }` as ordinary content. The
 // connector reads every answer through the REAL readers of
-// src/twenty-mcp-call.ts. Each case loads the connector afresh, so the
-// module's caches never leak between cases.
+// src/twenty-mcp-call.ts.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -24,8 +23,7 @@ vi.mock("../twenty-mcp-call", async (importOriginal) => {
 const FIXTURE_SPEC = "../../scripts/twenty-bootstrap/fixtures/twenty-tool-answers.json";
 const FIXTURES: any = (await import(/* @vite-ignore */ FIXTURE_SPEC)).default;
 
-const OBJ: any = { person: "obj-person", company: "obj-company" };
-const FIELD: any = { person: "fld-person-inlists", company: "fld-company-inlists" };
+const DEFAULT_FIELD = { person: "fld-person-inlists", company: "fld-company-inlists" };
 const FIND: any = { find_people: "person", find_companies: "company", find_one_person: "person", find_one_company: "company" };
 const WRITE: any = { create_person: "person", create_company: "company", update_person: "person", update_company: "company" };
 
@@ -52,9 +50,11 @@ function failed(tool: string, error: string) {
 }
 
 /** An in-memory Twenty answering execute_tool calls in the recorded shapes. */
-function fakeTwenty() {
+function fakeTwenty(prefix = "") {
+  const OBJ: Record<string, string> = { person: `${prefix}obj-person`, company: `${prefix}obj-company` };
+  const FIELD = { person: prefix + DEFAULT_FIELD.person, company: prefix + DEFAULT_FIELD.company };
   let n = 0;
-  const nextId = (p: string) => `${p}-${String((n += 1)).padStart(4, "0")}`;
+  const nextId = (p: string) => `${prefix}${p}-${String((n += 1)).padStart(4, "0")}`;
   const state: any = { person: [], company: [], views: [], filters: [], fail: {} as Record<string, string>, failReRead: false, oddRecord: undefined, oddEntry: {} as Record<string, unknown>, oddAnswer: {} as Record<string, unknown> };
 
   function matches(rec: any, filter: any): boolean {
@@ -245,6 +245,57 @@ describe("the fake Twenty answers in the recorded shapes", () => {
   });
 });
 
+describe("list metadata", () => {
+  for (const [obj, objectType] of [["person", "contact"], ["company", "account"]] as const) {
+    it(`reads and creates ${obj} lists in the newly connected workspace`, async () => {
+      const first = fakeTwenty("ws1-");
+      const oldId = first.addView(obj, "First", "first");
+      const connector = await load();
+      expect(await connector.searchLists({ query: "", objectType })).toEqual([
+        { id: oldId, name: "First", slug: "first", objectType },
+      ]);
+
+      const start = exec.mock.calls.length;
+      const second = fakeTwenty("ws2-");
+      const id = second.addView(obj, "Second", "second");
+      const member = obj === "person" ? second.addPerson(["second"]) : second.addCompany(["second"]);
+      const list = { id, name: "Second", slug: "second", objectType };
+      expect(await connector.searchLists({ query: "", objectType })).toEqual([list]);
+      expect(await connector.getList({ id })).toEqual(list);
+      expect(await connector.getListMembers({ listId: id })).toEqual(
+        obj === "person" ? { contactIds: [member], accountIds: [] } : { contactIds: [], accountIds: [member] },
+      );
+
+      const created = await connector.createList({ name: "New", slug: "new", objectType });
+      const fieldReads = exec.mock.calls.slice(start)
+        .filter(([tool, args]) => tool === "get_field_metadata" && args.objectMetadataId)
+        .map(([, args]) => args.objectMetadataId);
+      // Person membership uses the view query directly. Company membership also needs the list field.
+      expect(fieldReads).toEqual(Array(obj === "person" ? 3 : 4).fill(`ws2-obj-${obj}`));
+      expect(second.calls("create_view_filter")).toEqual([
+        { viewId: created.id, fieldMetadataId: `ws2-fld-${obj}-inlists`, operand: "CONTAINS", value: "new" },
+      ]);
+      expect(JSON.stringify(exec.mock.calls.slice(start))).not.toContain("ws1-");
+    });
+  }
+
+  it("reads company object and field metadata once before searching three views", async () => {
+    const t = fakeTwenty();
+    const lists = ["alpha", "beta", "gamma"].map((slug) => ({
+      id: t.addView("company", slug, slug), name: slug, slug, objectType: "account",
+    }));
+    expect(await (await load()).searchLists({ query: "", objectType: "account" })).toEqual(lists);
+    expect(exec.mock.calls.map(([tool]) => tool)).toEqual([
+      "get_object_metadata",
+      "get_field_metadata",
+      "get_views",
+      "get_view_filters",
+      "get_view_filters",
+      "get_view_filters",
+    ]);
+  });
+});
+
 describe("getListMembers", () => {
   it("a contact list: exactly the tagged people, through a top-level inLists filter", async () => {
     const t = fakeTwenty();
@@ -344,7 +395,7 @@ describe("lists are views carrying an inLists filter", () => {
     const list = await (await load()).createList({ name: "Q4 Leaders", slug: "", objectType: "contact" });
     expect(t.calls("create_view")).toEqual([{ name: "Q4 Leaders", objectNameSingular: "person", type: "TABLE" }]);
     expect(t.calls("create_view_filter")).toEqual([
-      { viewId: list.id, fieldMetadataId: FIELD.person, operand: "CONTAINS", value: "q4-leaders" },
+      { viewId: list.id, fieldMetadataId: DEFAULT_FIELD.person, operand: "CONTAINS", value: "q4-leaders" },
     ]);
     expect(list).toEqual({ id: list.id, slug: "q4-leaders", name: "Q4 Leaders", objectType: "contact" });
     expect(await (await load()).getList({ id: list.id })).toEqual(list);
@@ -493,7 +544,7 @@ describe("a malformed entry of a view or metadata answer throws; nothing reads a
     const listId = t.addView("person", "Leaders", "leaders");
     t.addPerson(["leaders"]);
     const connector = await load();
-    for (const odd of [...ODD, { id: "f-odd", fieldMetadataId: FIELD.person, operand: null, value: "leaders" }]) {
+    for (const odd of [...ODD, { id: "f-odd", fieldMetadataId: DEFAULT_FIELD.person, operand: null, value: "leaders" }]) {
       t.state.oddEntry = { get_view_filters: odd };
       await expect(connector.getList({ id: listId })).rejects.toThrow(/get_view_filters: unexpected answer shape \(.*answer\[0\].*\[view filter\]/);
       await expect(connector.searchLists({ query: "", objectType: "contact" })).rejects.toThrow(/get_view_filters: unexpected/);
@@ -552,7 +603,7 @@ describe("a malformed created or written answer throws; nothing unchecked is ret
 
   it("createList: a created view filter without its id or with a field of another type throws, and no list is returned", async () => {
     const t = fakeTwenty();
-    for (const odd of [{ fieldMetadataId: FIELD.person, operand: "CONTAINS" }, { id: "f-odd", fieldMetadataId: 7, operand: "CONTAINS" }, 7, null]) {
+    for (const odd of [{ fieldMetadataId: DEFAULT_FIELD.person, operand: "CONTAINS" }, { id: "f-odd", fieldMetadataId: 7, operand: "CONTAINS" }, 7, null]) {
       t.state.oddAnswer = { create_view_filter: odd };
       const connector = await load();
       await expect(connector.createList({ name: "Q4 Leaders", slug: "", objectType: "contact" })).rejects.toThrow(

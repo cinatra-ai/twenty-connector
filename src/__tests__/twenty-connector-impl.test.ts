@@ -4,8 +4,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // without a live Twenty stack. Each test sets up the answers Twenty gives, in
 // the shapes Twenty sends them (record tools `{ success, message, result }`,
 // view and metadata tools bare, writes `result: { id }`), and the connector
-// reads them through the REAL readers of src/twenty-mcp-call.ts. Each case
-// loads the connector afresh, so its metadata cache never leaks between cases.
+// reads them through the REAL readers of src/twenty-mcp-call.ts.
 
 const execMock = vi.hoisted(() => vi.fn());
 
@@ -448,6 +447,7 @@ describe("twentyConnector — lists / Views", () => {
       { objectNameSingular: "person", limit: 100 },
       { objectNameSingular: "company", limit: 100 },
     ]);
+    expect(calls("get_object_metadata").filter((args) => !args.id)).toHaveLength(2);
     expect(out.length).toBe(2);
     expect(out.map((l: any) => l.objectType)).toEqual(["contact", "account"]);
   });
