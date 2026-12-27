@@ -22,8 +22,11 @@ type Service = {
   ports?: Port[];
 };
 
+const composePath = "./cinatra/dev/services/compose.yml";
+const root = join(__dirname, "../..");
+
 // Merge keys on: Compose resolves `<<`, so a port that arrives through one counts.
-const file = parse(readFileSync(join(__dirname, "../../cinatra/dev/services/compose.yml"), "utf8"), { merge: true }) as {
+const file = parse(readFileSync(join(root, composePath), "utf8"), { merge: true }) as {
   include?: unknown;
   services: Record<string, Service>;
 };
@@ -78,6 +81,11 @@ const IMAGES = {
 };
 
 describe("cinatra/dev/services/compose.yml", () => {
+  it("is the file the manifest declares, so Cinatra's demo setup starts it", () => {
+    const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+    expect(manifest.cinatra.devServices).toBe(composePath);
+  });
+
   it("is complete in itself: no include and no extends", () => {
     expect(file.include).toBeUndefined();
     for (const [name, s] of Object.entries(services)) expect(s.extends, name).toBeUndefined();
