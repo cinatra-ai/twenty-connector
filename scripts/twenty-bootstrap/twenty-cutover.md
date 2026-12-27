@@ -42,7 +42,7 @@ own data is whatever the operator put there before the cutover.
   in Twenty); the `entity-accounts` / `entity-contacts` / `lists` packages
   are deleted from the repo. (The `crm-pointer-gate --strict` CI check
   enforces that no legacy CRM read/primitive has crept back.)
-- Twenty is reachable and the `twenty-workspace` external-MCP row is configured
+- Twenty is reachable and each participating organization has a `twenty-workspace` connection
   (so post-cutover reads resolve).
 - `SUPABASE_DB_URL` + `SUPABASE_SCHEMA` point at the target dev database.
 

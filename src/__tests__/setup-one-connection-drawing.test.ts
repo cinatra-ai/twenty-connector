@@ -189,6 +189,6 @@ describe("setup page - Connection status card carries Check beneath the badge", 
   });
 
   it("the page's status read is still the workspace row, read on every render", () => {
-    expect(src).toContain("deps.getServerById(TWENTY_WORKSPACE_ROW_ID)");
+    expect(src).toContain("await deps.getOrganizationServer(TWENTY_SERVER_KEY)");
   });
 });

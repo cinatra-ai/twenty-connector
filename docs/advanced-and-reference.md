@@ -43,7 +43,7 @@ workflow and multiple workspaces stay isolated.
 
 ## Multi-workspace behaviour
 
-Each connection is an independent workspace with its own base URL and API key.
+Each organization connects one workspace with its own base URL and API key.
 The integration resolves the correct connection per action, so two workspaces
 never share state and a token from one is never used against the other.
 
