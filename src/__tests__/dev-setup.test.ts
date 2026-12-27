@@ -34,15 +34,17 @@ type Fakes = {
   getOrganizationServer: ReturnType<typeof vi.fn>;
 };
 
-function makeDeps(): Fakes {
+function makeDeps(initial: Parameters<typeof ensureTwentyBearerAttached>[1] = null): Fakes {
   const docker = vi.fn(() => ({ code: 0, out: "" }));
   const resolveBearer = vi.fn(async () => null);
   const importNangoConnection = vi.fn(async () => null);
   const getNangoCredentials = vi.fn(async () => null);
-  // Sanctioned host attach (cinatra#1238) — defaults to a resolved bearer.
-  const devAttachTwentyBearer = vi.fn(async () => ({ resolved: true, connectionId: "twenty-workspace" }));
+  const getOrganizationServer = vi.fn(async () => initial);
+  const devAttachTwentyBearer = vi.fn(async () => {
+    getOrganizationServer.mockResolvedValue(EXISTING_ROW);
+    return { resolved: true, connectionId: "twenty-workspace" };
+  });
   const upsertServer = vi.fn();
-  const getOrganizationServer = vi.fn(async () => null);
   const deps = {
     registry: {
       getOrganizationServer,
@@ -78,7 +80,7 @@ function stubProbeStatus(status: number) {
 
 const EXISTING_ROW = {
   id: "owner-org-row", nangoConnectionId: "twenty-workspace", serverUrl: LOCAL_TWENTY.mcpUrl,
-} as never;
+} as NonNullable<Parameters<typeof ensureTwentyBearerAttached>[1]>;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -87,7 +89,7 @@ beforeEach(() => {
 
 describe("ensureTwentyBearerAttached", () => {
   it("REUSE on an authenticating bearer — no mint, no import", async () => {
-    const t = makeDeps();
+    const t = makeDeps(EXISTING_ROW);
     t.resolveBearer.mockResolvedValueOnce(JWT);
     stubProbeStatus(200);
 
@@ -99,7 +101,7 @@ describe("ensureTwentyBearerAttached", () => {
   });
 
   it("KEEP on an indeterminate probe (5xx) — never mint a duplicate on a blip", async () => {
-    const t = makeDeps();
+    const t = makeDeps(EXISTING_ROW);
     t.resolveBearer.mockResolvedValueOnce(JWT);
     stubProbeStatus(503);
 
@@ -111,7 +113,7 @@ describe("ensureTwentyBearerAttached", () => {
   });
 
   it("NO mint on an unresolved credential with a prior connection (transient Nango blip)", async () => {
-    const t = makeDeps();
+    const t = makeDeps(EXISTING_ROW);
     t.resolveBearer.mockResolvedValueOnce(null);
 
     const r = await ensureTwentyBearerAttached(t.deps, EXISTING_ROW);
@@ -126,9 +128,6 @@ describe("ensureTwentyBearerAttached", () => {
     t.docker
       .mockReturnValueOnce({ code: 0, out: "" }) // seed
       .mockReturnValueOnce({ code: 0, out: `key: ${JWT}\n` }); // mint
-    // The host writer runs saveTwentyConnection (identity + grant seed) and
-    // reports the gated resolver mints a bearer.
-    t.devAttachTwentyBearer.mockResolvedValueOnce({ resolved: true, connectionId: "twenty-workspace" });
 
     const r = await ensureTwentyBearerAttached(t.deps, null);
 
@@ -143,13 +142,12 @@ describe("ensureTwentyBearerAttached", () => {
   });
 
   it("ROTATE on a definite 401 — mints and re-attaches through the sanctioned writer", async () => {
-    const t = makeDeps();
+    const t = makeDeps(EXISTING_ROW);
     t.resolveBearer.mockResolvedValueOnce("stale-jwt");
     stubProbeStatus(401);
     t.docker
       .mockReturnValueOnce({ code: 0, out: "" }) // seed
       .mockReturnValueOnce({ code: 0, out: `key: ${JWT}\n` }); // mint
-    t.devAttachTwentyBearer.mockResolvedValueOnce({ resolved: true, connectionId: "twenty-workspace" });
 
     const r = await ensureTwentyBearerAttached(t.deps, EXISTING_ROW);
 
@@ -183,7 +181,7 @@ describe("ensureTwentyBearerAttached", () => {
   });
 
   it("SECRET BOUNDARY: a throwing dev-attach writer whose message echoes the JWT → fixed 'attach-failed' note, never the raw message", async () => {
-    const t = makeDeps();
+    const t = makeDeps(EXISTING_ROW);
     t.resolveBearer.mockResolvedValueOnce("stale-jwt");
     stubProbeStatus(401);
     t.docker
@@ -218,11 +216,9 @@ describe("ensureTwentyBearerAttached", () => {
 describe("autoSetupLocalTwenty", () => {
   it("leaves row creation to the host attach", async () => {
     const t = makeDeps();
-    t.getOrganizationServer.mockResolvedValueOnce(null); // first wire
     t.docker
       .mockReturnValueOnce({ code: 0, out: "" })
       .mockReturnValueOnce({ code: 0, out: JWT });
-    t.devAttachTwentyBearer.mockResolvedValueOnce({ resolved: true, connectionId: "twenty-workspace" });
 
     const r = await autoSetupLocalTwenty(t.deps);
 
@@ -310,8 +306,10 @@ describe("host-handed key (no docker in the instance)", () => {
   // red-first-expect: to match object
   it("names the row that a partly completed attach left", async () => {
     const t = withoutDocker(makeDeps(), HANDED);
-    t.getOrganizationServer.mockResolvedValueOnce(null).mockResolvedValue(EXISTING_ROW);
-    t.devAttachTwentyBearer.mockResolvedValueOnce({ resolved: false, connectionId: "twenty-workspace" });
+    t.devAttachTwentyBearer.mockImplementation(async () => {
+      t.getOrganizationServer.mockResolvedValue(EXISTING_ROW);
+      return { resolved: false, connectionId: "twenty-workspace" };
+    });
 
     expect(await autoSetupLocalTwenty(t.deps)).toMatchObject({
       status: "created", detail: "no working bearer (attach-unresolved)",
@@ -321,8 +319,10 @@ describe("host-handed key (no docker in the instance)", () => {
 
   it("claims nothing about the row when it cannot be read after the attach", async () => {
     const t = withoutDocker(makeDeps(), HANDED);
-    t.getOrganizationServer.mockResolvedValueOnce(null).mockRejectedValue(new Error("unavailable"));
-    t.devAttachTwentyBearer.mockResolvedValueOnce({ resolved: false, connectionId: null });
+    t.devAttachTwentyBearer.mockImplementation(async () => {
+      t.getOrganizationServer.mockRejectedValue(new Error("unavailable"));
+      return { resolved: false, connectionId: null };
+    });
 
     expect(await autoSetupLocalTwenty(t.deps)).toEqual({
       status: "skipped", reason: "No working Twenty bearer was attached (attach-unresolved)",
@@ -401,7 +401,7 @@ describe("host-handed key (no docker in the instance)", () => {
   });
 
   it("a handed key never mints over an unresolved credential or without Nango (reuse-first rules hold)", async () => {
-    const unresolved = makeDeps();
+    const unresolved = makeDeps(EXISTING_ROW);
     unresolved.resolveBearer.mockResolvedValueOnce(null);
     const kept = await ensureTwentyBearerAttached(unresolved.deps, EXISTING_ROW, { handedApiKey: HANDED });
     expect(kept).toMatchObject({ working: false, minted: false, nangoConnectionId: "twenty-workspace" });
@@ -559,7 +559,6 @@ describe("manifest: the host-handed key's env var", () => {
 // failure; every answer is read through the tool contract.
 // ---------------------------------------------------------------------------
 
-const WIRED_ROW = { id: "owner-org-row", nangoConnectionId: "twenty-workspace", serverUrl: LOCAL_TWENTY.mcpUrl } as never;
 const PERSON_OBJECT = "00000000-0000-4000-8000-0000000000a1";
 const COMPANY_OBJECT = "00000000-0000-4000-8000-0000000000b2";
 
@@ -607,7 +606,6 @@ function stubTwentyMcp(opts: { dataModel?: boolean; existing?: string[]; malform
 /** A first wire whose minted key resolves through the host's gated resolver afterwards. */
 function firstWireWithResolvableKey(): Fakes {
   const t = makeDeps();
-  t.getOrganizationServer.mockResolvedValueOnce(null).mockResolvedValue(WIRED_ROW);
   t.docker.mockReturnValueOnce({ code: 0, out: "" }).mockReturnValueOnce({ code: 0, out: JWT });
   t.resolveBearer.mockResolvedValue(JWT);
   return t;
@@ -634,7 +632,7 @@ describe("the connector's custom fields (twenty-connector#83)", () => {
       ].sort(),
     );
     expect(twenty.calls.every((c) => c.url === LOCAL_TWENTY.mcpUrl && c.authorization === `Bearer ${JWT}`)).toBe(true);
-    expect(t.resolveBearer).toHaveBeenCalledWith(WIRED_ROW);
+    expect(t.resolveBearer).toHaveBeenCalledWith(EXISTING_ROW);
     // The fields are made only once the row exists.
     expect(t.devAttachTwentyBearer.mock.invocationCallOrder[0]).toBeLessThan(twenty.fetchMock.mock.invocationCallOrder[0]);
     if (r.status !== "created") throw new Error("expected created");
@@ -730,5 +728,253 @@ describe("the connector's custom fields (twenty-connector#83)", () => {
     expect(twenty.calls.length).toBeGreaterThan(0);
     expect(twenty.fetchMock.mock.calls.every((c) => !String((c[1] as { body: string }).body).includes(JWT))).toBe(true);
     expect(surfacedText(t, r)).not.toContain(JWT);
+  });
+});
+
+const OTHER_WORKSPACE = "The organization is connected to a workspace that is not the local one";
+
+describe("local Twenty workspace", () => {
+  it.each([
+    // red-first-pin: accepts http://localhost:3300/mcp
+    ["accepts", "http://localhost:3300/mcp"],
+    // red-first-pin: accepts http://127.0.0.1:3300/mcp
+    ["accepts", "http://127.0.0.1:3300/mcp"],
+    // red-first-pin: accepts http://[::1]:3300/mcp
+    ["accepts", "http://[::1]:3300/mcp"],
+    // red-first-pin: accepts http://localhost:3300/mcp/
+    ["accepts", "http://localhost:3300/mcp/"],
+    ["refuses", "https://localhost:3300/mcp"],
+    ["refuses", "http://localhost:3300/team-b/mcp"],
+    ["refuses", "http://localhost:3300/"],
+    ["refuses", "http://localhost:3300/MCP"],
+    ["refuses", "http://localhost:3300/mcp?x=1"],
+    ["refuses", "http://localhost:3300/mcp#fragment"],
+    ["refuses", "http://user@localhost:3300/mcp"],
+    // red-first-pin: refuses http://localhost:4400/mcp
+    ["refuses", "http://localhost:4400/mcp"],
+    // red-first-pin: refuses invalid-url
+    ["refuses", "invalid-url"],
+  ])("%s %s", async (decision, serverUrl) => {
+    const t = makeDeps();
+    t.getOrganizationServer.mockResolvedValue({ ...EXISTING_ROW, serverUrl });
+    t.resolveBearer.mockResolvedValue(JWT);
+    stubProbeStatus(200);
+    const result = await autoSetupLocalTwenty(t.deps);
+    if (decision === "accepts") {
+      expect(result.status).toBe("already-wired");
+      expect(t.resolveBearer).toHaveBeenCalled();
+    } else {
+      expect(result).toEqual({ status: "skipped", reason: OTHER_WORKSPACE });
+      expect(t.resolveBearer).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+    }
+    expect(t.docker).not.toHaveBeenCalled();
+    expect(t.devAttachTwentyBearer).not.toHaveBeenCalled();
+  });
+
+  const probe = "resolve probe";
+  const reuse = "resolve probe resolve fields";
+  const mint = "seed mint";
+  const rotate = "resolve probe seed mint attach resolve fields";
+  const wire = "seed mint attach resolve fields";
+
+  // Each case names the step, registry state, expected actions, report and initial flow.
+  // A rotation starts local and gets a 401. A first wire starts empty.
+  it.each([
+    // red-first-pin: start / none
+    ["start", "none", wire, "created", "first wire"],
+    // red-first-pin: start / local
+    ["start", "local", reuse, "already-wired", "reuse"],
+    ["start", "path", "", "other", "reuse"],
+    // red-first-pin: start / remote
+    ["start", "remote", "", "other", "reuse"],
+    // red-first-pin: start / throws
+    ["start", "throws", "", "error", "reuse"],
+
+    ["Nango check throws", "local", "", "already-wired", "reuse"],
+    // red-first-pin: resolving probe / local
+    ["resolving probe", "local", reuse, "already-wired", "reuse"],
+    ["resolving probe", "path", "resolve", "other", "reuse"],
+    ["resolving probe", "remote", "resolve", "other", "reuse"],
+    ["resolving probe", "removed", "resolve", "missing", "reuse"],
+    ["resolving probe", "throws", "resolve", "unreadable", "reuse"],
+
+    // red-first-pin: after 401 / local
+    ["after 401", "local", rotate, "already-wired", "rotate"],
+    ["after 401", "path", probe, "other", "rotate"],
+    ["after 401", "remote", probe, "other", "rotate"],
+    ["after 401", "removed", probe, "missing", "rotate"],
+    ["after 401", "throws", probe, "unreadable", "rotate"],
+    // red-first-pin: handed after 401 / local
+    ["handed after 401", "local", "resolve probe attach resolve fields", "already-wired", "rotate"],
+    ["handed after 401", "path", probe, "other", "rotate"],
+    ["handed after 401", "remote", probe, "other", "rotate"],
+    ["handed after 401", "removed", probe, "missing", "rotate"],
+    ["handed after 401", "throws", probe, "unreadable", "rotate"],
+
+    // red-first-pin: before handed attach / none
+    ["before handed attach", "none", "attach resolve fields", "created", "first wire"],
+    ["before handed attach", "appears", "", "created", "first wire"],
+    ["before handed attach", "path", "", "other", "first wire"],
+    ["before handed attach", "remote", "", "other", "first wire"],
+    ["before handed attach", "throws", "", "unreadable", "first wire"],
+    // red-first-pin: before seed / none
+    ["before seed", "none", wire, "created", "first wire"],
+    ["before seed", "path", "", "other", "first wire"],
+    ["before seed", "remote", "", "other", "first wire"],
+    ["before seed", "throws", "", "unreadable", "first wire"],
+    ["before seed", "appears", "", "created", "first wire"],
+    // red-first-pin: after seed / none
+    ["after seed", "none", wire, "created", "first wire"],
+    // red-first-pin: after seed / local
+    ["after seed", "local", rotate, "already-wired", "rotate"],
+    ["after seed", "appears", "seed", "created", "first wire"],
+    ["after seed", "removed", "resolve probe seed", "missing", "rotate"],
+    ["after seed", "remote", "seed", "other", "first wire"],
+    ["after seed", "path", "seed", "other", "first wire"],
+    ["after seed", "throws", "seed", "unreadable", "first wire"],
+
+    // red-first-pin: after mint / none
+    ["after mint", "none", wire, "created", "first wire"],
+    // red-first-pin: after mint / local
+    ["after mint", "local", rotate, "already-wired", "rotate"],
+    ["after mint", "appears", mint, "created", "first wire"],
+    ["after mint", "path", mint, "other", "first wire"],
+    ["after mint", "remote", mint, "other", "first wire"],
+    ["after mint", "removed", "resolve probe seed mint", "missing", "rotate"],
+    ["after mint", "throws", mint, "unreadable", "first wire"],
+
+    // red-first-pin: before fields / local
+    ["before fields", "local", reuse, "already-wired", "reuse"],
+    ["before fields", "path", probe, "other", "reuse"],
+    ["before fields", "remote", probe, "other", "reuse"],
+    ["before fields", "removed", probe, "missing", "reuse"],
+    ["before fields", "throws", probe, "unreadable working", "reuse"],
+    // red-first-pin: resolving fields / local
+    ["resolving fields", "local", reuse, "already-wired", "reuse"],
+    ["resolving fields", "path", "resolve probe resolve", "other", "reuse"],
+    ["resolving fields", "remote", "resolve probe resolve", "other", "reuse"],
+    ["resolving fields", "removed", "resolve probe resolve", "missing", "reuse"],
+    ["resolving fields", "throws", "resolve probe resolve", "unreadable working", "reuse"],
+
+    // red-first-pin: failed attach / none
+    ["failed attach", "none", "seed mint attach", "missing", "first wire"],
+    // red-first-pin: failed attach / local
+    ["failed attach", "local", "seed mint attach", "created", "first wire"],
+    ["failed attach", "path", "seed mint attach", "other", "first wire"],
+    ["failed attach", "remote", "seed mint attach", "other", "first wire"],
+    ["failed attach", "removed", "resolve probe seed mint attach", "missing", "rotate"],
+    // red-first-pin: failed attach / throws
+    ["failed attach", "throws", "seed mint attach", "unreadable", "first wire"],
+    ["failed rotation", "throws", "resolve probe seed mint attach", "unreadable", "rotate"],
+    ["failed rotation", "remote", "resolve probe seed mint attach", "other", "rotate"],
+    ["failed rotation", "path", "resolve probe seed mint attach", "other", "rotate"],
+    // red-first-pin: failed rotation / local
+    ["failed rotation", "local", "resolve probe seed mint attach", "already-wired", "rotate"],
+
+    ["successful attach", "none", "seed mint attach", "missing", "first wire"],
+    // red-first-pin: successful attach / local
+    ["successful attach", "local", wire, "created", "first wire"],
+    ["successful attach", "path", "seed mint attach", "other", "first wire"],
+    ["successful attach", "remote", "seed mint attach", "other", "first wire"],
+    ["successful attach", "removed", "resolve probe seed mint attach", "missing", "rotate"],
+    ["successful attach", "throws", "seed mint attach", "unreadable working", "first wire"],
+
+    // red-first-pin: making fields / local
+    ["making fields", "local", reuse, "already-wired", "reuse"],
+    ["making fields", "path", reuse, "other", "reuse"],
+    ["making fields", "remote", reuse, "other", "reuse"],
+    ["making fields", "removed", reuse, "missing", "reuse"],
+    ["making fields", "throws", reuse, "unreadable working", "reuse"],
+  ])("%s / %s", async (step, state, expectedActions, report, flow) => {
+    const t = makeDeps();
+    const foreignKey = "foreign-secret";
+    const rows = {
+      local: EXISTING_ROW,
+      path: { ...EXISTING_ROW, serverUrl: "http://localhost:3300/team-b/mcp" },
+      remote: { ...EXISTING_ROW, serverUrl: "https://crm.example.com/mcp" },
+      none: null,
+      removed: null,
+      appears: EXISTING_ROW,
+      throws: null,
+    };
+    let current = flow === "first wire" ? "none" : "local";
+    const change = (at: string) => {
+      if (step === at) current = state;
+    };
+    change("start");
+    t.getOrganizationServer.mockImplementation(async () => {
+      if (current === "throws") throw new Error(foreignKey);
+      return rows[current as keyof typeof rows];
+    });
+    if (step.includes("handed")) withoutDocker(t, HANDED);
+    vi.mocked(t.deps.nango.isNangoConfigured).mockImplementation(() => {
+      if (step === "Nango check throws") throw new Error(foreignKey);
+      change("before handed attach");
+      change("before seed");
+      return true;
+    });
+
+    const actions: string[] = [];
+    const refused = flow === "rotate";
+    t.resolveBearer.mockImplementation(async (row) => {
+      const forProbe = actions.length === 0;
+      actions.push("resolve");
+      change(forProbe ? "resolving probe" : "resolving fields");
+      return row.serverUrl === LOCAL_TWENTY.mcpUrl ? JWT : foreignKey;
+    });
+    t.docker.mockImplementation((_container, args: string[]) => {
+      const generating = args.includes("workspace:generate-api-key");
+      actions.push(generating ? "mint" : "seed");
+      change(generating ? "after mint" : "after seed");
+      return { code: 0, out: generating ? JWT : "" };
+    });
+    t.devAttachTwentyBearer.mockImplementation(async () => {
+      actions.push("attach");
+      const failed = step.startsWith("failed");
+      if (!failed) current = "local";
+      change("failed attach");
+      change("failed rotation");
+      change("successful attach");
+      return { resolved: !failed, connectionId: failed ? null : "twenty-workspace" };
+    });
+    const { fetchMock } = stubTwentyMcp();
+    const requests = vi.fn(async (url: string, init: Parameters<typeof fetchMock>[1]) => {
+      if (url === LOCAL_TWENTY.mcpUrl) {
+        if (!actions.includes("fields")) actions.push("fields");
+        const response = await fetchMock(url, init);
+        if (init.body.includes("create_field_metadata")) change("making fields");
+        return response;
+      }
+      actions.push("probe");
+      change("after 401");
+      change("handed after 401");
+      change("before fields");
+      return { ok: !refused, status: refused ? 401 : 200 };
+    });
+    vi.stubGlobal("fetch", requests);
+
+    const result = await autoSetupLocalTwenty(t.deps);
+    expect(JSON.stringify(requests.mock.calls)).not.toContain(foreignKey);
+    expect(JSON.stringify(t.devAttachTwentyBearer.mock.calls)).not.toContain(foreignKey);
+    expect(surfacedText(t, result)).not.toContain(foreignKey);
+    expect(actions.join(" ")).toBe(expectedActions);
+    if (step === "making fields") {
+      expect(fetchMock.mock.calls.some(([, init]) => init.body.includes("create_field_metadata"))).toBe(true);
+    }
+    if (report === "error") {
+      expect(result).toEqual({ status: "error", reason: "dev-setup-probe-failed" });
+    } else if (report === "created" || report === "already-wired") {
+      expect(result.status).toBe(report);
+      expect(result).not.toHaveProperty("reason");
+    } else {
+      const reasons = {
+        missing: expect.stringMatching(/^No Twenty row exists/),
+        other: OTHER_WORKSPACE,
+        unreadable: expect.stringMatching(/^No working Twenty bearer was attached \(.+\)$/),
+        "unreadable working": "The Twenty row could not be read after the set-up",
+      };
+      expect(result).toEqual({ status: "skipped", reason: reasons[report as keyof typeof reasons] });
+    }
   });
 });

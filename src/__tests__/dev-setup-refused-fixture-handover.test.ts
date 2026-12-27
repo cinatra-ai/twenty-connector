@@ -40,11 +40,12 @@ function fakes(handOver?: unknown) {
   const record = (name: string) => calls.push({ name, order: (n += 1) });
   const log = vi.fn();
   const upsertServer = vi.fn(() => record("upsertServer"));
+  let attached = false;
   const deps = {
     registry: {
       getOrganizationServer: vi.fn(async () => {
         record("getOrganizationServer");
-        return null;
+        return attached ? { serverUrl: ROW_URL, nangoConnectionId: "twenty-workspace" } : null;
       }),
       upsertServer,
       resolveBearer: vi.fn(async () => {
@@ -54,6 +55,7 @@ function fakes(handOver?: unknown) {
       nangoProviderConfigKey: "cinatra-external-mcp",
       devAttachTwentyBearer: vi.fn(async () => {
         record("devAttachTwentyBearer");
+        attached = true;
         return { resolved: true, connectionId: "twenty-workspace" };
       }),
     },

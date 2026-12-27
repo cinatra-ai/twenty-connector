@@ -115,9 +115,7 @@ export type TwentyDevSetupDeps = {
 
 export type TwentyBearerOutcome = {
   nangoConnectionId: string | null;
-  // True when a resolvable, authenticating bearer should exist after this call
-  // (reused-OK, kept-on-transient-failure, or freshly minted + verified). False
-  // means the connector will 401 — the caller surfaces a hint.
+  // A reused (including indeterminate) or successfully attached bearer.
   working: boolean;
   minted: boolean;
   /** True when the host-handed key (not a docker mint) was attached. */
@@ -125,38 +123,58 @@ export type TwentyBearerOutcome = {
   note?: string;
 };
 
-/**
- * Ensure the Twenty workspace row has a WORKING bearer, fully automatically:
- *   1. Reuse — if the row resolves to a bearer that authenticates ("ok"), keep
- *      it. On an INDETERMINATE probe ("unreachable": Twenty warming / 5xx /
- *      network) ALSO keep the existing key — do NOT mint (prevents key sprawl
- *      on transient failures). Only a DEFINITE "unauthorized" (401/403) or a
- *      missing credential falls through to minting a fresh key.
- *   2. If Nango is not configured we cannot persist a bearer the connector can
- *      resolve — leave the row as-is and report not-working (caller hints).
- *   3. Otherwise mint a fresh workspace API key via docker exec (seeding the
- *      Apple workspace first, both idempotent), import it into Nango under the
- *      registry's shared provider key, and readback-verify. With a host-handed
- *      key (`opts.handedApiKey`, passed only when docker is unavailable) the
- *      docker mint is skipped and the handed key is attached on the same road.
- * Soft-fails: any failure returns the prior connection id + a note, never throws.
- */
+type Workspace =
+  | { kind: "local"; row: TwentyServer }
+  | { kind: "none" | "other" | "unreadable" };
+
+async function readWorkspace(registry: TwentyDevSetupDeps["registry"]): Promise<Workspace> {
+  try {
+    const row = await registry.getOrganizationServer(LOCAL_TWENTY.serverKey);
+    if (!row) return { kind: "none" };
+    return isLocalWorkspace(row.serverUrl) ? { kind: "local", row } : { kind: "other" };
+  } catch {
+    return { kind: "unreadable" };
+  }
+}
+
+/** Resolution can yield control long enough for the organization to switch workspaces. */
+async function localBearer(registry: TwentyDevSetupDeps["registry"]) {
+  const before = await readWorkspace(registry);
+  if (before.kind !== "local") return before;
+  const apiKey = await registry.resolveBearer(before.row);
+  const after = await readWorkspace(registry);
+  return after.kind === "local" ? { kind: "local" as const, apiKey } : after;
+}
+
+/** Reuse first. Only a definite rejection or a missing connection permits a new key. */
 export async function ensureTwentyBearerAttached(
   deps: TwentyDevSetupDeps,
   existing: TwentyServer | null,
   opts: { handedApiKey?: string | null } = {},
 ): Promise<TwentyBearerOutcome> {
-  const prior = existing?.nangoConnectionId ?? null;
+  const expected = existing ? "local" : "none";
+  const stopped = { nangoConnectionId: null, working: false, minted: false, note: "workspace-changed-or-unreadable" };
+  const current = await readWorkspace(deps.registry);
+  if (current.kind !== expected) return stopped;
+  const prior = current.kind === "local" ? current.row.nangoConnectionId ?? null : null;
   const handed = handedKeyOf(opts.handedApiKey);
 
-  // 1. Reuse — and crucially, NEVER mint a duplicate on a transient failure.
-  //    Once a connection already exists, the ONLY trigger to mint a fresh key
-  //    is a DEFINITE auth failure (probe 401/403). A null/throwing credential
-  //    resolution or an indeterminate probe is treated as transient: keep the
-  //    existing connection, do not mint.
-  if (prior && existing && deps.nango.isNangoConfigured()) {
+  const checkNango = () => {
     try {
-      const bearer = await deps.registry.resolveBearer(existing);
+      return deps.nango.isNangoConfigured();
+    } catch {
+      return null;
+    }
+  };
+  const noNango = { nangoConnectionId: prior, working: false, minted: false, note: "nango-not-configured" };
+  if (!checkNango()) return noNango;
+
+  // With a prior connection, only a definite 401/403 permits rotation.
+  if (prior) {
+    try {
+      const key = await localBearer(deps.registry);
+      if (key.kind !== "local") return stopped;
+      const bearer = key.apiKey;
       if (bearer) {
         const probe = await probeTwentyBearer({ baseUrl: LOCAL_TWENTY.serverUrl, apiKey: bearer });
         if (probe === "ok") {
@@ -167,7 +185,8 @@ export async function ensureTwentyBearerAttached(
           // key rather than minting a duplicate; it is almost certainly valid.
           return { nangoConnectionId: prior, working: true, minted: false, note: "probe-indeterminate (kept existing key)" };
         }
-        // probe === "unauthorized" → key is genuinely stale; fall through to rotate.
+        // Recheck persistence after the probe before rotating the rejected key.
+        if (!checkNango()) return noNango;
       } else {
         // resolve returned null — could be a TRANSIENT Nango error OR a
         // genuinely missing credential. With a prior connection present we must
@@ -191,59 +210,29 @@ export async function ensureTwentyBearerAttached(
     }
   }
 
-  // 2. No Nango → cannot persist a resolvable bearer.
-  if (!deps.nango.isNangoConfigured()) {
-    return { nangoConnectionId: prior, working: false, minted: false, note: "nango-not-configured" };
-  }
-
-  // 3. Mint + attach through the SANCTIONED host path (cinatra#1238). Minting the
-  //    workspace key and importing the RAW Nango credential directly (the old
-  //    path) leaves the bearer RESOLVER failing closed: a raw
-  //    `getNangoCredentials` readback passes (a false positive) while
-  //    `resolveBearer` -> `gateExternalMcpConnectionUse` returns null because the
-  //    `externalMcp` connection-identity row + workspace grant were never seeded,
-  //    so agents 401. The dev-only host writer runs `saveTwentyConnection` (live
-  //    probe -> foreign-identity preflight -> Nango import + readback -> row
-  //    upsert -> identity + grant seed), for the install owner's organization, and
-  //    VERIFIES the gated resolver actually mints a bearer — an honest `resolved`.
-  const providerConfigKey = deps.registry.nangoProviderConfigKey;
-  if (!providerConfigKey) {
-    return { nangoConnectionId: prior, working: false, minted: false, note: "registry provider key unpublished (older host)" };
-  }
-  const attach = deps.registry.devAttachTwentyBearer;
-  if (handed) {
-    // The install minted this key on the machine (docker is unavailable here):
-    // attach it on the SAME sanctioned road the docker mint uses.
-    try {
-      const attached = await attach({ instanceUrl: LOCAL_TWENTY.serverUrl, apiKey: handed });
-      if (!attached.resolved || !attached.connectionId) {
-        return {
-          nangoConnectionId: attached.connectionId ?? prior,
-          working: false,
-          minted: false,
-          note: "attach-unresolved",
-        };
-      }
-      return { nangoConnectionId: attached.connectionId, working: true, minted: false, handed: true };
-    } catch {
-      // SECRET BOUNDARY: a fixed label — a thrown message could echo the key.
-      return { nangoConnectionId: prior, working: false, minted: false, note: "attach-failed" };
-    }
-  }
+  // The host writer seeds identity and grants and verifies the gated resolver.
+  // Importing a raw Nango credential alone would leave the connector unable to use it.
   try {
-    // ensure the Apple workspace exists (idempotent)
-    deps.helpers.dockerExecCapture(LOCAL_TWENTY.containerName, buildSeedDevArgs());
-    const minted = deps.helpers.dockerExecCapture(
-      LOCAL_TWENTY.containerName,
-      buildGenerateApiKeyArgs({ keyName: TWENTY_DEV_API_KEY_NAME }),
-    );
-    // Only trust the mint output on a clean exit — a non-zero docker exec can
-    // still emit JWT-shaped noise on stdout that parseTwentyApiKey would accept.
-    const jwt = minted.code === 0 ? parseTwentyApiKey(minted.out) : null;
-    if (!jwt) {
-      return { nangoConnectionId: prior, working: false, minted: false, note: `mint-failed (exit ${minted.code})` };
+    if (!deps.registry.nangoProviderConfigKey) {
+      return { nangoConnectionId: prior, working: false, minted: false, note: "registry provider key unpublished (older host)" };
     }
-    const attached = await attach({ instanceUrl: LOCAL_TWENTY.serverUrl, apiKey: jwt });
+    let apiKey = handed;
+    if (!apiKey) {
+      if ((await readWorkspace(deps.registry)).kind !== expected) return stopped;
+      deps.helpers.dockerExecCapture(LOCAL_TWENTY.containerName, buildSeedDevArgs());
+      if ((await readWorkspace(deps.registry)).kind !== expected) return stopped;
+      const minted = deps.helpers.dockerExecCapture(
+        LOCAL_TWENTY.containerName,
+        buildGenerateApiKeyArgs({ keyName: TWENTY_DEV_API_KEY_NAME }),
+      );
+      // A failed command can still emit JWT-shaped noise.
+      apiKey = minted.code === 0 ? parseTwentyApiKey(minted.out) : null;
+      if (!apiKey) {
+        return { nangoConnectionId: prior, working: false, minted: false, note: `mint-failed (exit ${minted.code})` };
+      }
+    }
+    if ((await readWorkspace(deps.registry)).kind !== expected) return stopped;
+    const attached = await deps.registry.devAttachTwentyBearer({ instanceUrl: LOCAL_TWENTY.serverUrl, apiKey });
     if (!attached.resolved || !attached.connectionId) {
       // The sanctioned save ran but the gated resolver still did not mint a
       // bearer (no dev actor/org, a live-probe reject, or an import failure).
@@ -255,7 +244,9 @@ export async function ensureTwentyBearerAttached(
         note: "attach-unresolved",
       };
     }
-    return { nangoConnectionId: attached.connectionId, working: true, minted: true };
+    return handed
+      ? { nangoConnectionId: attached.connectionId, working: true, minted: false, handed: true }
+      : { nangoConnectionId: attached.connectionId, working: true, minted: true };
   } catch {
     // SECRET BOUNDARY: a thrown error could echo the minted JWT. Failure notes
     // are FIXED labels — never interpolate the raw thrown message.
@@ -309,7 +300,12 @@ function withoutTrailingSlashes(value: string): string {
 function isLocalWorkspace(serverUrl: string): boolean {
   try {
     const url = new URL(serverUrl);
-    return LOOPBACK_HOSTS.has(url.hostname) && url.port === new URL(LOCAL_TWENTY.serverUrl).port;
+    if (!LOOPBACK_HOSTS.has(url.hostname)) return false;
+    const local = new URL(LOCAL_TWENTY.mcpUrl);
+    local.hostname = url.hostname;
+    // Compare the original spelling. URL parsing can erase dot segments
+    // and empty credentials or normalize other numeric loopback addresses.
+    return withoutTrailingSlashes(serverUrl) === withoutTrailingSlashes(local.href);
   } catch {
     return false;
   }
@@ -403,19 +399,13 @@ export async function handOverRefusedFixtureConnection(
 export async function provisionTwentyConnectorFields(
   deps: Pick<TwentyDevSetupDeps, "registry" | "log">,
 ): Promise<string> {
-  let apiKey: string | null = null;
-  try {
-    const row = await deps.registry.getOrganizationServer(LOCAL_TWENTY.serverKey);
-    apiKey = row ? await deps.registry.resolveBearer(row) : null;
-  } catch {
-    apiKey = null;
-  }
-  if (!apiKey) return "custom fields not checked (no resolvable key)";
+  const key = await localBearer(deps.registry).catch(() => null);
+  if (key?.kind !== "local" || !key.apiKey) return "custom fields not checked (no resolvable key)";
   let note: string;
   let missing: string[];
   try {
     const outcome = await provisionConnectorFields({
-      send: mcpToolSender({ mcpUrl: LOCAL_TWENTY.mcpUrl, apiKey }),
+      send: mcpToolSender({ mcpUrl: LOCAL_TWENTY.mcpUrl, apiKey: key.apiKey }),
     });
     missing = outcome.conflicts;
     note =
@@ -449,10 +439,6 @@ export async function autoSetupLocalTwenty(deps: TwentyDevSetupDeps): Promise<Ex
   // first administrator BEFORE anything below reuses, mints or attaches a key.
   await handOverRefusedFixtureConnection(deps);
 
-  // NEVER-THROW boundary: probeDockerContainer / probeHttp / getOrganizationServer are
-  // host helpers that may throw; a throw here must yield a soft-fail status, not
-  // reject the hook. Fixed reason label only (SECRET BOUNDARY — no raw error).
-  let existing: TwentyServer | null;
   // The host-handed key applies ONLY when the docker probe fails (no docker in
   // the instance). With docker present the docker road runs unchanged and the
   // handed key is ignored.
@@ -474,43 +460,43 @@ export async function autoSetupLocalTwenty(deps: TwentyDevSetupDeps): Promise<Ex
         reason: `${LOCAL_TWENTY.serverUrl}/healthz not reachable yet (Twenty still booting)`,
       };
     }
-
-    existing = await deps.registry.getOrganizationServer(LOCAL_TWENTY.serverKey);
   } catch {
     return { status: "error", reason: "dev-setup-probe-failed" };
   }
-  // Another workspace keeps its connection, and its key is not used locally.
-  if (existing && !isLocalWorkspace(existing.serverUrl)) {
+
+  const start = await readWorkspace(deps.registry);
+  if (start.kind === "unreadable") return { status: "error", reason: "dev-setup-probe-failed" };
+
+  const bearer: TwentyBearerOutcome = start.kind === "other"
+    ? { working: false, minted: false, nangoConnectionId: null, note: "workspace-not-local" }
+    : await ensureTwentyBearerAttached(deps, start.kind === "local" ? start.row : null, { handedApiKey });
+  const fieldsNote = bearer.working ? await provisionTwentyConnectorFields(deps) : null;
+  const final = await readWorkspace(deps.registry);
+  if (final.kind === "other") {
     return { status: "skipped", reason: "The organization is connected to a workspace that is not the local one" };
   }
-
-  // Auto-mint + attach a working bearer (reuse-first, soft-fail).
-  const bearer = await ensureTwentyBearerAttached(deps, existing, { handedApiKey });
-
   if (!bearer.working) {
-    // An attach that did not complete may still have written the row.
-    let current = existing;
-    let read = true;
-    try {
-      current ??= await deps.registry.getOrganizationServer(LOCAL_TWENTY.serverKey);
-    } catch {
-      read = false;
-    }
-    const state = current
+    const state = final.kind === "local"
       ? "The Twenty row has no working bearer"
-      : read
+      : final.kind === "none"
         ? "No Twenty row exists"
         : "No working Twenty bearer was attached";
     const reason = `${state} (${bearer.note ?? "unknown"})`;
     const hint = bearer.note === "nango-not-configured"
       ? "Nango is not configured. Run `cinatra setup nango` and retry."
       : "Retry once Twenty has finished booting.";
-    deps.log(`${reason}. ${hint}`);
-    if (!current) return { status: "skipped", reason };
+    try {
+      deps.log(`${reason}. ${hint}`);
+    } catch {
+      // A throwing log sink never fails the hook.
+    }
+    if (final.kind !== "local") return { status: "skipped", reason };
+  } else if (final.kind !== "local") {
+    return {
+      status: "skipped",
+      reason: final.kind === "none" ? "No Twenty row exists" : "The Twenty row could not be read after the set-up",
+    };
   }
-
-  // cinatra-ai/twenty-connector#83: the custom fields, once a working key exists.
-  const fieldsNote = bearer.working ? await provisionTwentyConnectorFields(deps) : null;
 
   const bearerNote = bearer.minted
     ? "bearer auto-minted + attached"
@@ -521,7 +507,7 @@ export async function autoSetupLocalTwenty(deps: TwentyDevSetupDeps): Promise<Ex
       : `no working bearer (${bearer.note ?? "unknown"})`;
 
   return {
-    status: existing ? "already-wired" : "created",
+    status: start.kind === "none" ? "created" : "already-wired",
     siteUrl: LOCAL_TWENTY.serverUrl,
     detail: `${bearerNote}${fieldsNote ? `; ${fieldsNote}` : ""}`,
   };
