@@ -50,6 +50,12 @@ export const FIND_PAGE_LIMIT = 100;
 export const VIEWS_LIMIT = 100;
 /** get_field_metadata answers at most `limit` fields (default 100). */
 export const FIELD_METADATA_LIMIT = 100;
+/**
+ * The source name under which a record's `externalIds` carry the id that Twenty
+ * keeps in its apolloPersonId / apolloOrganizationId field. Twenty has a field for
+ * this source only; an id of another source is not written.
+ */
+export const EXTERNAL_ID_SOURCE = "apollo";
 /** The custom array field that carries a record's list slugs. */
 export const LIST_FIELD = "inLists";
 /**
@@ -518,6 +524,11 @@ export function splitPersonName(full) {
   return { firstName: trimmed.slice(0, idx), lastName: trimmed.slice(idx + 1).trim() };
 }
 
+/** The id a write gives for Twenty's one source; undefined when it names none. */
+function writtenExternalId(input) {
+  return input.externalIds?.[EXTERNAL_ID_SOURCE];
+}
+
 /** The Twenty fields of a person write, from the connector's contact shape (only the given keys). */
 export function contactWriteFields(input) {
   const out = {};
@@ -526,7 +537,8 @@ export function contactWriteFields(input) {
   if (input.title !== undefined) out.jobTitle = input.title ?? "";
   if (input.accountId !== undefined) out.companyId = input.accountId ?? null;
   if (input.inLists !== undefined) out[LIST_FIELD] = input.inLists;
-  if (input.apolloPersonId !== undefined) out.apolloPersonId = input.apolloPersonId ?? "";
+  const externalId = writtenExternalId(input);
+  if (externalId !== undefined) out.apolloPersonId = externalId ?? "";
   if (input.enrichmentStatus !== undefined) out.enrichmentStatus = input.enrichmentStatus ?? "";
   if (input.linkedinUrl !== undefined) out.linkedinLink = { primaryLinkUrl: input.linkedinUrl ?? "" };
   if (input.twitterHandle !== undefined) out.xLink = { primaryLinkUrl: input.twitterHandle ?? "" };
@@ -540,7 +552,8 @@ export function accountWriteFields(input) {
   if (input.name !== undefined) out.name = input.name;
   if (input.domainName !== undefined) out.domainName = { primaryLinkUrl: input.domainName ?? "" };
   if (input.inLists !== undefined) out[LIST_FIELD] = input.inLists;
-  if (input.apolloOrganizationId !== undefined) out.apolloOrganizationId = input.apolloOrganizationId ?? "";
+  const externalId = writtenExternalId(input);
+  if (externalId !== undefined) out.apolloOrganizationId = externalId ?? "";
   if (input.cinatraObjectId !== undefined) out.cinatraObjectId = input.cinatraObjectId ?? "";
   return out;
 }

@@ -128,10 +128,10 @@ describe("twentyConnector — contacts", () => {
         title: "Mathematician",
         accountId: "c-1",
         inLists: ["leaders"],
-        apolloPersonId: null,
         enrichmentStatus: null,
         linkedinUrl: "https://linkedin.com/in/ada",
         twitterHandle: null,
+        externalIds: {},
       },
     ]);
   });
@@ -177,7 +177,7 @@ describe("twentyConnector — contacts", () => {
       update_person: written("p-4"),
       find_one_person: found([{ id: "p-4", name: { firstName: "Edsger" } }]),
     });
-    await twentyConnector.updateContact({ id: "p-4", patch: { enrichmentStatus: "enriched", apolloPersonId: "ap-9" } });
+    await twentyConnector.updateContact({ id: "p-4", patch: { enrichmentStatus: "enriched", externalIds: { apollo: "ap-9" } } });
     expect(execMock).toHaveBeenCalledWith("update_person", { id: "p-4", enrichmentStatus: "enriched", apolloPersonId: "ap-9" });
     const [, args] = execMock.mock.calls[0];
     expect(args).not.toHaveProperty("input");
@@ -238,11 +238,41 @@ describe("twentyConnector — accounts", () => {
 
   it("updateAccount passes id + patched fields at top level", async () => {
     setupExecResult({ update_company: written("c-3"), find_one_company: found([{ id: "c-3", name: "Renamed" }]) });
-    await twentyConnector.updateAccount({ id: "c-3", patch: { name: "Renamed", apolloOrganizationId: "ao-2" } });
+    await twentyConnector.updateAccount({ id: "c-3", patch: { name: "Renamed", externalIds: { apollo: "ao-2" } } });
     expect(execMock).toHaveBeenCalledWith(
       "update_company",
       expect.objectContaining({ id: "c-3", name: "Renamed", apolloOrganizationId: "ao-2" }),
     );
+  });
+});
+
+describe("twentyConnector — ids in other systems", () => {
+  it("fills Twenty's two fields from the map and answers with the map", async () => {
+    setupExecResult({
+      create_person: written("p-5"),
+      find_one_person: found([{ id: "p-5", name: { firstName: "Ada" }, apolloPersonId: "ap-1" }]),
+      create_company: written("c-5"),
+      find_one_company: found([{ id: "c-5", name: "Initech", apolloOrganizationId: "ao-1" }]),
+    });
+    const contact = await twentyConnector.createContact({ name: "Ada", externalIds: { apollo: "ap-1" } });
+    const account = await twentyConnector.createAccount({ name: "Initech", externalIds: { apollo: "ao-1" } });
+    expect(execMock).toHaveBeenCalledWith("create_person", expect.objectContaining({ apolloPersonId: "ap-1" }));
+    expect(execMock).toHaveBeenCalledWith("create_company", expect.objectContaining({ apolloOrganizationId: "ao-1" }));
+    expect(contact.externalIds).toEqual({ apollo: "ap-1" });
+    expect(account.externalIds).toEqual({ apollo: "ao-1" });
+  });
+
+  it("null clears the field; a write that names no source leaves it as it is", async () => {
+    setupExecResult({ update_person: written("p-6"), find_one_person: found([{ id: "p-6", apolloPersonId: "" }]) });
+    const cleared = await twentyConnector.updateContact({ id: "p-6", patch: { externalIds: { apollo: null } } });
+    expect(execMock).toHaveBeenCalledWith("update_person", { id: "p-6", apolloPersonId: "" });
+    expect(cleared.externalIds).toEqual({});
+    execMock.mockClear();
+    await twentyConnector.updateContact({
+      id: "p-6",
+      patch: { title: "Engineer", externalIds: { "another-source": "x-1" } },
+    });
+    expect(execMock).toHaveBeenCalledWith("update_person", { id: "p-6", jobTitle: "Engineer" });
   });
 });
 
