@@ -339,6 +339,15 @@ export function twentyRestBaseOf(serverUrl: string): string {
   return `${url.origin}${path}`;
 }
 
+/** Is this server the local development workspace? An address that cannot be read is not. */
+function isLocalTwenty(row: Pick<TwentyServerRow, "serverUrl">): boolean {
+  try {
+    return twentyRestBaseOf(row.serverUrl) === LOCAL_TWENTY.serverUrl;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The key check the host's hand-over asks for: does Twenty still accept the
  * stored key? The same REST probe the reuse step makes (GET
@@ -413,6 +422,8 @@ export async function provisionTwentyConnectorFields(
   let apiKey: string | null = null;
   try {
     const row = await deps.registry.getOrganizationServer(LOCAL_TWENTY.rowId);
+    // Read again after the attach, so the address is compared again before the key is resolved.
+    if (row && !isLocalTwenty(row)) return "custom fields not checked (the organization uses another server)";
     apiKey = row ? await deps.registry.resolveBearer(row) : null;
   } catch {
     apiKey = null;
@@ -485,6 +496,17 @@ export async function autoSetupLocalTwenty(deps: TwentyDevSetupDeps): Promise<Ex
     existing = await deps.registry.getOrganizationServer(LOCAL_TWENTY.rowId);
   } catch {
     return { status: "error", reason: "dev-setup-probe-failed" };
+  }
+
+  // The set-up below works on the local workspace only, so the address comes
+  // first: another server of the organization stays connected as it is.
+  if (existing && !isLocalTwenty(existing)) {
+    return {
+      status: "skipped",
+      reason:
+        `the organization's Twenty server is not the local one (${LOCAL_TWENTY.serverUrl}); it stays connected as it is. ` +
+        "To use the local workspace, disconnect the server on the Twenty setup page and start again",
+    };
   }
 
   // Auto-mint + attach a working bearer (reuse-first, soft-fail).

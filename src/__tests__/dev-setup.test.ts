@@ -75,7 +75,7 @@ function stubProbeStatus(status: number) {
   vi.stubGlobal("fetch", vi.fn(async () => ({ ok: status < 300, status }) as Response));
 }
 
-const EXISTING_ROW = { id: "twenty-workspace", nangoConnectionId: "twenty-workspace" } as never;
+const EXISTING_ROW = { id: "twenty-workspace", serverUrl: LOCAL_TWENTY.mcpUrl, nangoConnectionId: "twenty-workspace" } as never;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -643,6 +643,40 @@ describe("the connector's custom fields (twenty-connector#83)", () => {
     if (r.status !== "already-wired") throw new Error("expected already-wired");
     expect(r.detail).toContain("custom fields: 7 present (0 created)");
     expect(t.deps.log).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["another workspace", "https://crm.example.com/mcp"],
+    ["another local port", "http://localhost:3301/mcp"],
+    ["an address that cannot be read", "not an address"],
+  ])("the organization's server is %s: its key is not read, nothing is asked or attached", async (_name, serverUrl) => {
+    const t = makeDeps();
+    t.getOrganizationServer.mockResolvedValue({ id: "twenty-workspace", nangoConnectionId: "twenty-workspace", serverUrl });
+    t.resolveBearer.mockResolvedValue("organization-row-placeholder");
+    const twenty = stubTwentyMcp();
+
+    const r = await autoSetupLocalTwenty(t.deps);
+
+    expect(r).toMatchObject({ status: "skipped", reason: expect.stringContaining("is not the local one") });
+    expect(t.resolveBearer).not.toHaveBeenCalled();
+    expect(twenty.fetchMock).not.toHaveBeenCalled();
+    expect(t.docker).not.toHaveBeenCalled();
+    expect(t.devAttachTwentyBearer).not.toHaveBeenCalled();
+  });
+
+  it("the organization uses another server when the fields are checked: its key is not read", async () => {
+    const t = firstWireWithResolvableKey();
+    t.getOrganizationServer.mockReset();
+    t.getOrganizationServer
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue({ id: "twenty-workspace", nangoConnectionId: "twenty-workspace", serverUrl: "https://crm.example.com/mcp" });
+    const twenty = stubTwentyMcp();
+
+    const r = await autoSetupLocalTwenty(t.deps);
+
+    expect(r).toMatchObject({ detail: expect.stringContaining("uses another server") });
+    expect(t.resolveBearer).not.toHaveBeenCalled();
+    expect(twenty.fetchMock).not.toHaveBeenCalled();
   });
 
   it("no working bearer: Twenty is asked nothing about fields and the start is skipped", async () => {
