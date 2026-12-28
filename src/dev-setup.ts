@@ -1,7 +1,8 @@
 // Connector-owned dev-mode provisioning hook (cinatra-ai/cinatra#976, epic
 // #978 wave W-D) — the Twenty block relocated VERBATIM-in-behavior from the
 // host's `src/lib/dev-auto-setup.ts` behind the `cinatra.devSetup` manifest
-// hook: wire the local docker Twenty stack (http://localhost:3300) into the
+// hook: wire the local docker Twenty stack (cinatra/dev/services/compose.yml;
+// by default http://localhost:3300) into the
 // host's external-MCP registry and auto-mint + attach a WORKING workspace
 // API-key bearer (reuse-first, probe-then-rotate — never mint on a transient
 // failure).
@@ -17,6 +18,11 @@
 // it reads the key through the host's env-override reader on the
 // `@cinatra-ai/host:connector-config` capability. The handed key is used ONLY
 // when the docker probe fails, and ONLY where the docker road would mint.
+//
+// ANOTHER PREFIX OR PORT (cinatra#5374): the compose file takes the container
+// prefix and the port from two variables this package declares in the same
+// place, and the hook reads the same two through the same reader. A preview
+// reaches Twenty through a fixed forward, so there the default address counts.
 //
 // THE REFUSED FIXTURE'S CONNECTION (cinatra#4112, cinatra#4137): when a boot
 // refuses the development fixture account, the host makes the install's
@@ -62,6 +68,12 @@ export const TWENTY_PACKAGE_NAME = "@cinatra-ai/twenty-connector";
 /** The settings/secrets key the manifest maps the host-handed env var onto. */
 export const HANDED_API_KEY_SECRET = "devApiKey";
 
+/** The compose file of the development services, in this package's folder. */
+const COMPOSE_FILE = "cinatra/dev/services/compose.yml";
+
+/** The env var the manifest maps onto the port of the development services. */
+const HTTP_PORT_ENV_VAR = "CINATRA_EXT_CINATRA_HAI_STWENTY_HCONNECTOR__DEV_HTTP_PORT";
+
 export const LOCAL_TWENTY = {
   containerName: "cinatra-twenty-1",
   serverUrl: "http://localhost:3300",
@@ -99,6 +111,9 @@ export type RefusedFixtureHandOver = (input: {
   checkKey: (input: { apiKey: string; serverUrl: string }) => Promise<TwentyKeyCheck>;
 }) => Promise<string>;
 
+/** Where the development services run: by default LOCAL_TWENTY. */
+export type TwentyDevSite = { containerName: string; serverUrl: string; mcpUrl: string };
+
 export type TwentyDevSetupDeps = {
   registry: Pick<HostExternalMcpRegistryService, "getServerById" | "upsertServer" | "resolveBearer" | "nangoProviderConfigKey"> & {
     /**
@@ -124,6 +139,10 @@ export type TwentyDevSetupDeps = {
    * is never logged and never placed in a status, a reason, a detail or a note.
    */
   handedApiKey?: string | null;
+  /** The declared container prefix and port as an address; default LOCAL_TWENTY. */
+  site?: TwentyDevSite;
+  /** The declared port is no port number: only a Twenty found through docker needs it. */
+  invalidHttpPort?: boolean;
   /**
    * The host's hand-over of the refused fixture account's connection
    * (cinatra#4137), or undefined on an older host that hands it over itself.
@@ -166,6 +185,7 @@ export async function ensureTwentyBearerAttached(
 ): Promise<TwentyBearerOutcome> {
   const prior = existing?.nangoConnectionId ?? null;
   const handed = handedKeyOf(opts.handedApiKey);
+  const site = deps.site ?? LOCAL_TWENTY;
 
   // 1. Reuse — and crucially, NEVER mint a duplicate on a transient failure.
   //    Once a connection already exists, the ONLY trigger to mint a fresh key
@@ -176,7 +196,7 @@ export async function ensureTwentyBearerAttached(
     try {
       const bearer = await deps.registry.resolveBearer(existing);
       if (bearer) {
-        const probe = await probeTwentyBearer({ baseUrl: LOCAL_TWENTY.serverUrl, apiKey: bearer });
+        const probe = await probeTwentyBearer({ baseUrl: site.serverUrl, apiKey: bearer });
         if (probe === "ok") {
           return { nangoConnectionId: prior, working: true, minted: false };
         }
@@ -241,7 +261,7 @@ export async function ensureTwentyBearerAttached(
     // The install minted this key on the machine (docker is unavailable here):
     // attach it on the SAME sanctioned road the docker mint uses.
     try {
-      const attached = await attach({ instanceUrl: LOCAL_TWENTY.serverUrl, apiKey: handed });
+      const attached = await attach({ instanceUrl: site.serverUrl, apiKey: handed });
       if (!attached.resolved || !attached.connectionId) {
         return {
           nangoConnectionId: attached.connectionId ?? prior,
@@ -257,10 +277,18 @@ export async function ensureTwentyBearerAttached(
     }
   }
   try {
+    // With another prefix or port, another program can answer that port: the new
+    // key goes only to the address the container itself reports.
+    if (site.containerName !== LOCAL_TWENTY.containerName || site.serverUrl !== LOCAL_TWENTY.serverUrl) {
+      const own = deps.helpers.dockerExecCapture(site.containerName, ["printenv", "SERVER_URL"]);
+      if (own.code !== 0 || own.out.trim() !== site.serverUrl) {
+        return { nangoConnectionId: prior, working: false, minted: false, note: "container-answers-elsewhere" };
+      }
+    }
     // ensure the Apple workspace exists (idempotent)
-    deps.helpers.dockerExecCapture(LOCAL_TWENTY.containerName, buildSeedDevArgs());
+    deps.helpers.dockerExecCapture(site.containerName, buildSeedDevArgs());
     const minted = deps.helpers.dockerExecCapture(
-      LOCAL_TWENTY.containerName,
+      site.containerName,
       buildGenerateApiKeyArgs({ keyName: TWENTY_DEV_API_KEY_NAME }),
     );
     // Only trust the mint output on a clean exit — a non-zero docker exec can
@@ -269,7 +297,7 @@ export async function ensureTwentyBearerAttached(
     if (!jwt) {
       return { nangoConnectionId: prior, working: false, minted: false, note: `mint-failed (exit ${minted.code})` };
     }
-    const attached = await attach({ instanceUrl: LOCAL_TWENTY.serverUrl, apiKey: jwt });
+    const attached = await attach({ instanceUrl: site.serverUrl, apiKey: jwt });
     if (!attached.resolved || !attached.connectionId) {
       // The sanctioned save ran but the gated resolver still did not mint a
       // bearer (no dev actor/org, a live-probe reject, or an import failure).
@@ -417,7 +445,7 @@ export async function handOverRefusedFixtureConnection(
  * key reaches the MCP request's Authorization header and nothing else.
  */
 export async function provisionTwentyConnectorFields(
-  deps: Pick<TwentyDevSetupDeps, "registry" | "log">,
+  deps: Pick<TwentyDevSetupDeps, "registry" | "log" | "site">,
 ): Promise<string> {
   let apiKey: string | null = null;
   try {
@@ -431,7 +459,7 @@ export async function provisionTwentyConnectorFields(
   let missing: string[];
   try {
     const outcome = await provisionConnectorFields({
-      send: mcpToolSender({ mcpUrl: LOCAL_TWENTY.mcpUrl, apiKey }),
+      send: mcpToolSender({ mcpUrl: (deps.site ?? LOCAL_TWENTY).mcpUrl, apiKey }),
     });
     missing = outcome.conflicts;
     note =
@@ -473,21 +501,26 @@ export async function autoSetupLocalTwenty(deps: TwentyDevSetupDeps): Promise<Ex
   // the instance). With docker present the docker road runs unchanged and the
   // handed key is ignored.
   let handedApiKey: string | null = null;
+  let site = deps.site ?? LOCAL_TWENTY;
   try {
-    if (!deps.helpers.probeDockerContainer(LOCAL_TWENTY.containerName)) {
+    if (!deps.helpers.probeDockerContainer(site.containerName)) {
       handedApiKey = handedKeyOf(deps.handedApiKey);
       if (!handedApiKey) {
         return {
           status: "skipped",
-          reason: `${LOCAL_TWENTY.containerName} not running (run docker compose --profile twenty up -d)`,
+          reason: `${site.containerName} not running (start ${COMPOSE_FILE}: docker compose -f <file> up -d --wait)`,
         };
       }
       // No docker and no curl here: the docker and curl probes are skipped; the
-      // bearer probe and the host's attach road read Twenty themselves.
-    } else if (!deps.helpers.probeHttp(`${LOCAL_TWENTY.serverUrl}/healthz`)) {
+      // bearer probe and the host's attach road read Twenty themselves, at the
+      // fixed forward of the preview (src/preview-host-handover.mjs).
+      site = LOCAL_TWENTY;
+    } else if (deps.invalidHttpPort) {
+      return { status: "skipped", reason: `Invalid port for ${HTTP_PORT_ENV_VAR}` };
+    } else if (!deps.helpers.probeHttp(`${site.serverUrl}/healthz`)) {
       return {
         status: "skipped",
-        reason: `${LOCAL_TWENTY.serverUrl}/healthz not reachable yet (Twenty still booting)`,
+        reason: `${site.serverUrl}/healthz not reachable yet (Twenty still booting)`,
       };
     }
 
@@ -497,13 +530,13 @@ export async function autoSetupLocalTwenty(deps: TwentyDevSetupDeps): Promise<Ex
   }
 
   // Auto-mint + attach a working bearer (reuse-first, soft-fail).
-  const bearer = await ensureTwentyBearerAttached(deps, existing, { handedApiKey });
+  const bearer = await ensureTwentyBearerAttached({ ...deps, site }, existing, { handedApiKey });
 
   try {
     deps.registry.upsertServer({
       id: LOCAL_TWENTY.rowId,
       label: LOCAL_TWENTY.rowLabel,
-      serverUrl: LOCAL_TWENTY.mcpUrl,
+      serverUrl: site.mcpUrl,
       nangoConnectionId: bearer.nangoConnectionId,
       scope: "workspace",
       orgId: null,
@@ -540,7 +573,7 @@ export async function autoSetupLocalTwenty(deps: TwentyDevSetupDeps): Promise<Ex
   }
 
   // cinatra-ai/twenty-connector#83: the custom fields, once a working key exists.
-  const fieldsNote = bearer.working ? await provisionTwentyConnectorFields(deps) : null;
+  const fieldsNote = bearer.working ? await provisionTwentyConnectorFields({ ...deps, site }) : null;
 
   const bearerNote = bearer.minted
     ? "bearer auto-minted + attached"
@@ -552,7 +585,7 @@ export async function autoSetupLocalTwenty(deps: TwentyDevSetupDeps): Promise<Ex
 
   return {
     status: existing ? "already-wired" : "created",
-    siteUrl: LOCAL_TWENTY.serverUrl,
+    siteUrl: site.serverUrl,
     detail:
       `row ${LOCAL_TWENTY.rowId} ${existing ? "refreshed" : "created"} ` +
       `(${LOCAL_TWENTY.allowedCatalogTools.length} catalog tools allowed; ${bearerNote}` +
@@ -591,18 +624,34 @@ function isConnectorConfigEnvReader(impl: unknown): impl is ConnectorConfigEnvRe
   return !!c && typeof c === "object" && typeof c.resolveEnvOverrides === "function";
 }
 
-/** The host-handed key read through the host's env reader, or null (absent,
- * blank, an older host, or a throwing reader). Never logged. */
-function readHandedApiKey(ctx: ExtensionDevSetupContext): string | null {
+/** This package's declared env overrides read through the host's env reader:
+ * none with an older host or a throwing reader. Never logged. */
+function readOverrides(ctx: ExtensionDevSetupContext): Record<string, unknown> {
   try {
     const reader = resolveImpl(ctx, "@cinatra-ai/host:connector-config");
-    if (!isConnectorConfigEnvReader(reader)) return null;
+    if (!isConnectorConfigEnvReader(reader)) return {};
     const overrides = reader.resolveEnvOverrides(TWENTY_PACKAGE_NAME);
-    if (!overrides || typeof overrides !== "object") return null;
-    return handedKeyOf((overrides as Record<string, unknown>)[HANDED_API_KEY_SECRET]);
+    return overrides && typeof overrides === "object" ? (overrides as Record<string, unknown>) : {};
   } catch {
-    return null;
+    return {};
   }
+}
+
+/** The address the declared prefix and port give; an empty value is the default. */
+function siteOf(overrides: Record<string, unknown>): Pick<TwentyDevSetupDeps, "site" | "invalidHttpPort"> {
+  const text = (value: unknown) => (typeof value === "string" ? value : "");
+  const prefix = text(overrides.devContainerPrefix);
+  const port = text(overrides.devHttpPort);
+  const invalidHttpPort = port !== "" && !(/^\d+$/.test(port) && Number(port) >= 1 && Number(port) <= 65535);
+  const serverUrl = port && !invalidHttpPort ? `http://localhost:${port}` : LOCAL_TWENTY.serverUrl;
+  return {
+    site: {
+      containerName: prefix ? `${prefix}-1` : LOCAL_TWENTY.containerName,
+      serverUrl,
+      mcpUrl: `${serverUrl}/mcp`,
+    },
+    invalidHttpPort,
+  };
 }
 
 /** The host's hand-over helper when this host offers it (cinatra#4137), bound
@@ -647,12 +696,14 @@ export async function runDevSetup(ctx: ExtensionDevSetupContext): Promise<Extens
   if (!isRegistryService(registryImpl) || !isNangoSystemSurface(nangoImpl)) {
     return { status: "skipped", reason: "host services unresolved (external-mcp-registry / nango-system)" };
   }
+  const overrides = readOverrides(ctx);
   return autoSetupLocalTwenty({
+    ...siteOf(overrides),
     registry: registryImpl,
     nango: nangoImpl,
     helpers: ctx.helpers,
     log: ctx.log,
-    handedApiKey: readHandedApiKey(ctx),
+    handedApiKey: handedKeyOf(overrides[HANDED_API_KEY_SECRET]),
     handOverRefusedFixtureConnection: readHandOver(ctx),
   });
 }

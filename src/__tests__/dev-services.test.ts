@@ -1,6 +1,6 @@
-// The development hook finds Twenty by a fixed container name and port. The
-// compose file in cinatra/dev/services/ must bring up exactly those by default, on the
-// server, must run the pinned images, and must publish nothing beyond the
+// The development hook finds Twenty by a container name and a port. The compose
+// file in cinatra/dev/services/ must bring up exactly those, by default and with
+// the values of the two variables the manifest declares, on the server, must run the pinned images, and must publish nothing beyond the
 // loopback interface.
 
 import { readFileSync } from "node:fs";
@@ -98,6 +98,25 @@ describe("cinatra/dev/services/compose.yml", () => {
   it("gives the server the port the development hook looks for", () => {
     const { port } = new URL(LOCAL_TWENTY.serverUrl);
     expect(mappings(services["twenty-server"]).join("\n")).toContain(` ${port} -> 3000/tcp`);
+  });
+
+  it("takes the prefix and the port of Twenty from the variables the manifest declares", () => {
+    const names = "CINATRA_EXT_CINATRA_HAI_STWENTY_HCONNECTOR__DEV_";
+    const given: Record<string, string> = { [`${names}CONTAINER_PREFIX`]: "other", [`${names}HTTP_PORT`]: "9330" };
+    const resolved = (value: unknown): string =>
+      String(value).replace(/\$\{([A-Za-z_][A-Za-z0-9_]*):-([^}]*)\}/g, (_, name, usual) => given[name] ?? usual);
+
+    expect(Object.fromEntries(Object.entries(services).map(([name, s]) => [name, resolved(s.container_name)]))).toEqual({
+      "twenty-db": "other-db-1",
+      "twenty-redis": "other-redis-1",
+      "twenty-server": "other-1",
+      "twenty-worker": "other-worker-1",
+    });
+    expect(services["twenty-server"].ports?.map(resolved)).toEqual(["127.0.0.1:9330:3000"]);
+    for (const name of ["twenty-server", "twenty-worker"]) {
+      const { environment } = services[name] as { environment?: Record<string, string> };
+      expect(resolved(environment?.SERVER_URL), name).toBe("http://localhost:9330");
+    }
   });
 
   it("starts the pinned images", () => {

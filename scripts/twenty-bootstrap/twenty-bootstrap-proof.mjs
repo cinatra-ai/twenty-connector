@@ -134,7 +134,7 @@ const UPDATE_FIXTURES = process.env.UPDATE_FIXTURES === "1";
 const TWENTY_RELEASE = (process.env.TWENTY_TAG || "2.7.3").replace(/^v/, "");
 // The stack's container names: the compose file's `cinatra-twenty-*` by default; a run beside another stack on the
 // same docker host names its own prefix (its server container is `<prefix>-1`).
-const TWENTY_CONTAINER_PREFIX = process.env.TWENTY_CONTAINER_PREFIX || "cinatra-twenty";
+const TWENTY_CONTAINER_PREFIX = process.env.CINATRA_EXT_CINATRA_HAI_STWENTY_HCONNECTOR__DEV_CONTAINER_PREFIX || "cinatra-twenty";
 const TWENTY_CONTAINER = process.env.TWENTY_CONTAINER || `${TWENTY_CONTAINER_PREFIX}-1`;
 const TWENTY_BASE_URL = process.env.TWENTY_BASE_URL || "http://localhost:3300";
 const API_KEY_NAME = `cinatra-bootstrap${CI_MODE ? `-ci-${process.env.GITHUB_RUN_ID || Date.now()}` : ""}`;

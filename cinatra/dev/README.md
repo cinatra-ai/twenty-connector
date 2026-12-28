@@ -10,17 +10,15 @@ Set a variable in the shell or in `cinatra/dev/services/.env` (git ignores the f
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `TWENTY_DEV_HTTP_PORT` | `3300` | Port of Twenty on this machine |
+| `CINATRA_EXT_CINATRA_HAI_STWENTY_HCONNECTOR__DEV_HTTP_PORT` | `3300` | Port of Twenty on this machine |
 | `TWENTY_DEV_DB_PORT` | `5532` | Port of Postgres on this machine |
 | `TWENTY_DEV_REDIS_PORT` | `6479` | Port of Redis on this machine (no login) |
-| `TWENTY_CONTAINER_PREFIX` | `cinatra-twenty` | Start of every container name |
+| `CINATRA_EXT_CINATRA_HAI_STWENTY_HCONNECTOR__DEV_CONTAINER_PREFIX` | `cinatra-twenty` | Start of every container name |
 | `TWENTY_TAG` | the pinned release | Another Twenty release |
 | `TWENTY_DEV_DB_PASSWORD` | `cinatra-twenty-dev` | Password of the Postgres user `postgres`; letters, digits, `-` and `_` only, and set before the first start |
 | `TWENTY_ENCRYPTION_KEY` | a fixed demo value | Key for the secrets Twenty stores; set before the first start |
 | `TWENTY_APP_SECRET` | a fixed demo value | Secret Twenty signs its tokens with |
 
-Cinatra's development setup finds Twenty by the container name `cinatra-twenty-1` and port 3300. With another prefix or port, enter the connection on the setup page.
-
-The services are those of the `twenty` profile in the Cinatra repository. The differences: every port is published on `127.0.0.1` only, every image is bound to a digest, the ports, the container prefix and the database password are variables, no profile is needed, and the project has its own name and so its own data. Both use the same container names and ports, so run only one at a time and remove the other with `down` first.
+Cinatra's development setup follows the container prefix and the port when these variables are also in Cinatra's environment. A port that is no port number skips the setup, and the message names the variable.
 
 Webhooks from this Twenty cannot reach an application on the same machine: Twenty refuses private addresses, and v2.7.3 has no list of allowed hosts, only the switch `OUTBOUND_HTTP_SAFE_MODE_ENABLED` for all outgoing requests. The connector uses no webhooks, so the protection stays on.

@@ -12,7 +12,8 @@
 # Container names mirror `docker-compose.yml` (cinatra-twenty-{db,redis,worker}-1
 # plus cinatra-twenty-1 for the server — its container_name is not the
 # default `cinatra-twenty-server-1`, by design). A stack run beside another one
-# on the same docker host names its own prefix in TWENTY_CONTAINER_PREFIX (the
+# on the same docker host names its own prefix in
+# CINATRA_EXT_CINATRA_HAI_STWENTY_HCONNECTOR__DEV_CONTAINER_PREFIX (the
 # bootstrap proof reads the same variable).
 #
 # Loud-fail diagnostics on timeout: compose ps + tail of server + worker logs.
@@ -21,7 +22,7 @@ set -u
 
 SERVER_URL="${TWENTY_SERVER_URL:-http://localhost:3300}"
 TIMEOUT_SECS="${TIMEOUT_SECS:-300}"
-PREFIX="${TWENTY_CONTAINER_PREFIX:-cinatra-twenty}"
+PREFIX="${CINATRA_EXT_CINATRA_HAI_STWENTY_HCONNECTOR__DEV_CONTAINER_PREFIX:-cinatra-twenty}"
 INTERVAL=3
 
 # service-name => container-name (mirrors docker-compose container_name fields)
