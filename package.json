@@ -89,6 +89,7 @@
       "preview-host-handover": "./src/preview-host-handover.mjs"
     },
     "consumes": [],
+    "outsideSystem": { "name": "twenty" },
     "mcpPrimitivePrefixes": ["crm_", "twenty_"],
     "uiSurface": "bundled-react"
   }
