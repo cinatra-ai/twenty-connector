@@ -1,15 +1,14 @@
 # Twenty CRM bootstrap proof.
 #
-# The proof scripts live in THIS repo (scripts/twenty-bootstrap/) but exercise
-# a cinatra core dev stack: the docker compose twenty profile, the shared
-# dev-content fixtures, and the Twenty keygen helpers all live in
-# cinatra-ai/cinatra. The job therefore checks out BOTH repos and runs the
-# proof from the core checkout root (CINATRA_CORE_ROOT defaults to cwd).
+# The proof scripts live in THIS repo (scripts/twenty-bootstrap/), and so does
+# the Twenty they run against: the connector's own compose file
+# (cinatra/dev/services/compose.yml). The shared dev-content fixtures and their
+# seeder live in cinatra-ai/cinatra. The job therefore checks out BOTH repos and
+# runs the proof from the core checkout root (CINATRA_CORE_ROOT defaults to cwd).
 #
-# Triggers: PRs/pushes touching the bootstrap tooling here, plus a weekly
-# scheduled run that catches core-side drift (docker-compose twenty profile,
-# fixture/keygen helper changes in cinatra-ai/cinatra) between PRs to this
-# repo.
+# Triggers: PRs/pushes touching the bootstrap tooling or the compose file here,
+# plus a weekly scheduled run that catches core-side drift (fixture and seeder
+# changes in cinatra-ai/cinatra) between PRs to this repo.
 
 name: Twenty Bootstrap Proof
 
@@ -18,6 +17,7 @@ on:
     branches: [main]
     paths:
       - "scripts/twenty-bootstrap/**"
+      - "cinatra/dev/services/**"
       - "package.json"
       - "pnpm-lock.yaml"
       - "vitest.config.ts"
@@ -25,6 +25,7 @@ on:
   pull_request:
     paths:
       - "scripts/twenty-bootstrap/**"
+      - "cinatra/dev/services/**"
       - "package.json"
       - "pnpm-lock.yaml"
       - "vitest.config.ts"
@@ -73,7 +74,7 @@ jobs:
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
-      - name: Checkout cinatra core (compose stack + shared helpers)
+      - name: Checkout cinatra core (shared helpers)
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           repository: cinatra-ai/cinatra
@@ -88,10 +89,7 @@ jobs:
         run: docker pull "twentycrm/twenty:${TWENTY_TAG}"
 
       - name: Bring up Twenty stack
-        working-directory: .cinatra-core
-        run: |
-          docker compose --profile twenty up -d \
-            twenty-db twenty-redis twenty-server twenty-worker
+        run: docker compose -f cinatra/dev/services/compose.yml up -d
 
       - name: Wait for Twenty healthy
         working-directory: .cinatra-core
@@ -111,10 +109,8 @@ jobs:
 
       - if: always()
         name: Twenty server logs (debug)
-        working-directory: .cinatra-core
-        run: docker compose --profile twenty logs --tail 200 twenty-server twenty-worker || true
+        run: docker compose -f cinatra/dev/services/compose.yml logs --tail 200 twenty-server twenty-worker || true
 
       - if: always()
         name: Tear down Twenty stack
-        working-directory: .cinatra-core
-        run: docker compose --profile twenty down -v || true
+        run: docker compose -f cinatra/dev/services/compose.yml down -v || true
