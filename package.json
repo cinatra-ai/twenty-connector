@@ -82,8 +82,7 @@
     "sdkAbiRange": "^2",
     "envOverrides": {
       "CINATRA_EXT_CINATRA_HAI_STWENTY_HCONNECTOR__DEV_API_KEY": "secrets:devApiKey",
-      "CINATRA_EXT_CINATRA_HAI_STWENTY_HCONNECTOR__DEV_CONTAINER_PREFIX": "settings:devContainerPrefix",
-      "CINATRA_EXT_CINATRA_HAI_STWENTY_HCONNECTOR__DEV_HTTP_PORT": "settings:devHttpPort"
+      "CINATRA_EXT_CINATRA_HAI_STWENTY_HCONNECTOR__DEV_CONTAINER_PREFIX": "settings:devContainerPrefix"
     },
     "devCliModules": {
       "preview-host-handover": "./src/preview-host-handover.mjs"

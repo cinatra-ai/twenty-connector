@@ -1,6 +1,6 @@
 // The development hook finds Twenty by a container name and a port. The compose
 // file in cinatra/dev/services/ must bring up exactly those, by default and with
-// the values of the two variables the manifest declares, on the server, must run the pinned images, and must publish nothing beyond the
+// another prefix and port, on the server, must run the pinned images, and must publish nothing beyond the
 // loopback interface.
 
 import { readFileSync } from "node:fs";
@@ -100,19 +100,24 @@ describe("cinatra/dev/services/compose.yml", () => {
     expect(mappings(services["twenty-server"]).join("\n")).toContain(` ${port} -> 3000/tcp`);
   });
 
-  it("takes the prefix and the port of Twenty from the variables the manifest declares", () => {
-    const names = "CINATRA_EXT_CINATRA_HAI_STWENTY_HCONNECTOR__DEV_";
-    const given: Record<string, string> = { [`${names}CONTAINER_PREFIX`]: "other", [`${names}HTTP_PORT`]: "9330" };
+  it("takes the prefix from the variable the manifest declares, and one port for the server and the address it reports", () => {
+    const given: Record<string, string> = {
+      CINATRA_EXT_CINATRA_HAI_STWENTY_HCONNECTOR__DEV_CONTAINER_PREFIX: "cinatra-other",
+      TWENTY_DEV_HTTP_PORT: "9330",
+    };
     const resolved = (value: unknown): string =>
       String(value).replace(/\$\{([A-Za-z_][A-Za-z0-9_]*):-([^}]*)\}/g, (_, name, usual) => given[name] ?? usual);
 
     expect(Object.fromEntries(Object.entries(services).map(([name, s]) => [name, resolved(s.container_name)]))).toEqual({
-      "twenty-db": "other-db-1",
-      "twenty-redis": "other-redis-1",
-      "twenty-server": "other-1",
-      "twenty-worker": "other-worker-1",
+      "twenty-db": "cinatra-other-db-1",
+      "twenty-redis": "cinatra-other-redis-1",
+      "twenty-server": "cinatra-other-1",
+      "twenty-worker": "cinatra-other-worker-1",
     });
-    expect(services["twenty-server"].ports?.map(resolved)).toEqual(["127.0.0.1:9330:3000"]);
+    // The test below holds every port to this machine; here only the number changes.
+    expect(services["twenty-server"].ports?.map((port) => mapping(resolved(port)))).toEqual([
+      mappings(services["twenty-server"])[0].replace("3300", "9330"),
+    ]);
     for (const name of ["twenty-server", "twenty-worker"]) {
       const { environment } = services[name] as { environment?: Record<string, string> };
       expect(resolved(environment?.SERVER_URL), name).toBe("http://localhost:9330");

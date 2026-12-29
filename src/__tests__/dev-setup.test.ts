@@ -26,6 +26,8 @@ const JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJkZXYifQ.c2lnbmF0dXJl";
 type Fakes = {
   deps: TwentyDevSetupDeps;
   docker: ReturnType<typeof vi.fn>;
+  /** What the container answers when it is asked for its own address. */
+  address: ReturnType<typeof vi.fn>;
   resolveBearer: ReturnType<typeof vi.fn>;
   importNangoConnection: ReturnType<typeof vi.fn>;
   getNangoCredentials: ReturnType<typeof vi.fn>;
@@ -36,6 +38,7 @@ type Fakes = {
 
 function makeDeps(): Fakes {
   const docker = vi.fn(() => ({ code: 0, out: "" }));
+  const address = vi.fn(() => ({ code: 0, out: "" }));
   const resolveBearer = vi.fn(async () => null);
   const importNangoConnection = vi.fn(async () => null);
   const getNangoCredentials = vi.fn(async () => null);
@@ -62,13 +65,13 @@ function makeDeps(): Fakes {
       probeHttp: vi.fn(() => true),
       probeHttpAnswered: vi.fn(() => true),
       probeHttpReachableWithRetry: vi.fn(async () => true),
-      dockerExecCapture: docker,
+      dockerExecCapture: (name: string, args: string[]) => ((args[0] === "printenv" ? address : docker) as (...a: unknown[]) => unknown)(name, args),
       isLocalhostUrl: vi.fn(() => true),
       trimTrailingSlashes: (s: string) => s,
     },
     log: vi.fn(),
   } as unknown as TwentyDevSetupDeps;
-  return { deps, docker, resolveBearer, importNangoConnection, getNangoCredentials, devAttachTwentyBearer, upsertServer, getServerById };
+  return { deps, docker, address, resolveBearer, importNangoConnection, getNangoCredentials, devAttachTwentyBearer, upsertServer, getServerById };
 }
 
 function stubProbeStatus(status: number) {
@@ -500,37 +503,41 @@ describe("runDevSetup reads the handed key through the host's env reader", () =>
     }
   });
 
-  describe("the container prefix and port of the development services", () => {
+  describe("the development services under another name or port", () => {
+    const PREFIX_ENV_VAR = "CINATRA_EXT_CINATRA_HAI_STWENTY_HCONNECTOR__DEV_CONTAINER_PREFIX";
+
     /** Docker with one server container: its address, a seed and a mint. */
     function runningAt(serverUrl: string): Fakes {
       const t = makeDeps();
-      t.docker.mockImplementation(((_name: string, args: string[]) => {
-        if (args[0] === "printenv") return { code: 0, out: `${serverUrl}\n` };
-        return { code: 0, out: args.includes("workspace:generate-api-key") ? JWT : "" };
-      }) as never);
+      t.address.mockReturnValue({ code: 0, out: `${serverUrl}\n\n` });
+      t.docker.mockImplementation(((_name: string, args: string[]) => ({
+        code: 0,
+        out: args.includes("workspace:generate-api-key") ? JWT : "",
+      })) as never);
       return t;
     }
     const start = (t: Fakes, overrides: Record<string, string>) =>
       runDevSetup(ctxFor(t, { resolveEnvOverrides: () => overrides }));
 
-    it("another prefix and port: probes, mints, attaches and wires that Twenty", async () => {
+    it("another prefix: probes, mints, attaches and wires the Twenty of that container, at the address it reports", async () => {
       const t = runningAt("http://localhost:9330");
-      const r = await start(t, { devContainerPrefix: "other", devHttpPort: "9330" });
+      const r = await start(t, { devContainerPrefix: "cinatra-other" });
 
-      expect(t.deps.helpers.probeDockerContainer).toHaveBeenCalledWith("other-1");
+      expect(t.deps.helpers.probeDockerContainer).toHaveBeenCalledWith("cinatra-other-1");
+      expect(t.address).toHaveBeenCalledWith("cinatra-other-1", ["printenv", "SERVER_URL"]);
       expect(t.deps.helpers.probeHttp).toHaveBeenCalledWith("http://localhost:9330/healthz");
-      expect(new Set(t.docker.mock.calls.map((call: unknown[]) => call[0]))).toEqual(new Set(["other-1"]));
+      expect(new Set(t.docker.mock.calls.map((call: unknown[]) => call[0]))).toEqual(new Set(["cinatra-other-1"]));
       expect(t.devAttachTwentyBearer).toHaveBeenCalledWith({ instanceUrl: "http://localhost:9330", apiKey: JWT });
       expect(t.upsertServer).toHaveBeenCalledWith(expect.objectContaining({ serverUrl: "http://localhost:9330/mcp" }));
       expect(r).toMatchObject({ status: "created", siteUrl: "http://localhost:9330" });
     });
 
-    it("checks a saved key at that port", async () => {
+    it("a saved key is checked at the address the container reports", async () => {
       const t = runningAt("http://localhost:9330");
       t.getServerById.mockReturnValue(EXISTING_ROW);
       t.resolveBearer.mockResolvedValue("saved-key" as never);
       stubProbeStatus(200);
-      await start(t, { devHttpPort: "9330" });
+      await start(t, {});
 
       const asked = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map((call) => String(call[0]));
       expect(asked.length).toBeGreaterThan(1);
@@ -538,38 +545,124 @@ describe("runDevSetup reads the handed key through the host's env reader", () =>
       expect(t.devAttachTwentyBearer).not.toHaveBeenCalled();
     });
 
-    it("empty values are the defaults", async () => {
+    it("an empty prefix is the default one", async () => {
       const t = runningAt(LOCAL_TWENTY.serverUrl);
-      await start(t, { devContainerPrefix: "", devHttpPort: "" });
+      await start(t, { devContainerPrefix: "" });
 
       expect(t.deps.helpers.probeDockerContainer).toHaveBeenCalledWith(LOCAL_TWENTY.containerName);
       expect(t.upsertServer).toHaveBeenCalledWith(expect.objectContaining({ serverUrl: LOCAL_TWENTY.mcpUrl }));
     });
 
-    it("a port that is no port number skips the setup and names the variable", async () => {
-      for (const devHttpPort of ["0", "65536", "33.5", "3300/x"]) {
-        const t = runningAt(LOCAL_TWENTY.serverUrl);
-        const r = await start(t, { devHttpPort });
+    it("a prefix the host does not accept skips the setup and names the variable", async () => {
+      for (const devContainerPrefix of ["other", "cinatra-", "cinatra-Other", "cinatra--other", "cinatra-other-"]) {
+        const t = runningAt("http://localhost:9330");
+        const r = await start(t, { devContainerPrefix });
 
-        expect(r).toEqual({ status: "skipped", reason: "Invalid port for CINATRA_EXT_CINATRA_HAI_STWENTY_HCONNECTOR__DEV_HTTP_PORT" });
-        expect(t.docker).not.toHaveBeenCalled();
+        expect(r).toEqual({
+          status: "skipped",
+          reason: `Invalid container prefix for ${PREFIX_ENV_VAR} (cinatra- and small letters, digits and single hyphens)`,
+        });
+        expect(t.address).not.toHaveBeenCalled();
         expect(t.upsertServer).not.toHaveBeenCalled();
       }
     });
 
-    it("sends no new key to a port that another program answers", async () => {
-      const t = runningAt(LOCAL_TWENTY.serverUrl);
-      await start(t, { devHttpPort: "9330" });
+    it("a container without a usable address: no key is used and the row stays as it is", async () => {
+      const answers = [
+        { code: 1, out: "http://localhost:9330" },
+        { code: 0, out: "" },
+        { code: 0, out: "https://crm.example.com" },
+        { code: 0, out: "http://localhost:9330/other" },
+      ];
+      for (const answer of answers) {
+        for (const existing of [null, EXISTING_ROW]) {
+          const t = runningAt("");
+          t.address.mockReturnValue(answer);
+          t.getServerById.mockReturnValue(existing);
+          t.resolveBearer.mockResolvedValue("saved-key" as never);
+          stubProbeStatus(200);
+          const r = await start(t, { devContainerPrefix: "cinatra-other" });
 
-      expect(t.docker.mock.calls.map((call: unknown[]) => (call[1] as string[])[0])).toEqual(["printenv"]);
-      expect(t.devAttachTwentyBearer).not.toHaveBeenCalled();
-      expect(t.deps.log).toHaveBeenCalledWith(expect.stringContaining("container-answers-elsewhere"));
+          expect(fetch).not.toHaveBeenCalled();
+          expect(t.docker).not.toHaveBeenCalled();
+          expect(t.devAttachTwentyBearer).not.toHaveBeenCalled();
+          expect(t.upsertServer).not.toHaveBeenCalled();
+          expect(r).toEqual({
+            status: "skipped",
+            reason: "cinatra-other-1 reports no local address (start cinatra/dev/services/compose.yml: docker compose -f <file> up -d --wait)",
+          });
+        }
+      }
     });
 
-    it("a handed key uses the forwarded port of the preview, also next to other values", async () => {
-      for (const devHttpPort of ["9330", "65536"]) {
+    it("the default container that cannot be asked: no key is used and the row stays as it is", async () => {
+      const answers = [
+        { code: 1, out: "\nError response from daemon: the container is paused" },
+        { code: -1, out: "" },
+        { code: 126, out: "" },
+      ];
+      for (const answer of answers) {
+        const t = runningAt("");
+        t.address.mockReturnValue(answer);
+        t.getServerById.mockReturnValue(EXISTING_ROW);
+        t.resolveBearer.mockResolvedValue("saved-key" as never);
+        stubProbeStatus(200);
+        const r = await start(t, {});
+
+        expect(fetch).not.toHaveBeenCalled();
+        expect(t.upsertServer).not.toHaveBeenCalled();
+        expect(r.status).toBe("skipped");
+      }
+    });
+
+    it("the default container with no address set is at the default address", async () => {
+      for (const code of [0, 1]) {
+        const t = runningAt("");
+        t.address.mockReturnValue({ code, out: "\n" });
+        await start(t, {});
+
+        expect(t.upsertServer).toHaveBeenCalledWith(expect.objectContaining({ serverUrl: LOCAL_TWENTY.mcpUrl }));
+      }
+    });
+
+    describe("the key check of the hand-over", () => {
+      /** The hook with a host that hands over and asks for a check of the key at the row's address. */
+      async function handOverAt(t: Fakes, serverUrl: string, overrides: Record<string, string> = {}) {
+        const said: string[] = [];
+        (t.deps.helpers as unknown as Record<string, unknown>).reownRefusedFixtureConnection = async (input: {
+          checkKey: (i: { apiKey: string; serverUrl: string }) => Promise<string>;
+        }) => {
+          said.push(await input.checkKey({ apiKey: "saved-key", serverUrl }));
+          return "deferred";
+        };
+        stubProbeStatus(401);
+        await start(t, overrides);
+        return said;
+      }
+
+      it("sends the key to no other local port than that of the container", async () => {
+        expect(await handOverAt(runningAt(LOCAL_TWENTY.serverUrl), "http://localhost:9330/mcp")).toEqual(["unreachable"]);
+        expect(fetch).not.toHaveBeenCalled();
+        const stopped = withoutDocker(makeDeps());
+        expect(await handOverAt(stopped, "http://localhost:9330/mcp")).toEqual(["unreachable"]);
+        expect(fetch).not.toHaveBeenCalled();
+      });
+
+      it("checks the key at the port of the container, and at an address elsewhere as before", async () => {
+        expect(await handOverAt(runningAt("http://localhost:9330"), "http://localhost:9330/mcp")).toEqual(["unauthorized"]);
+        expect(await handOverAt(withoutDocker(makeDeps(), undefined), "https://crm.example.com/mcp")).toEqual(["unauthorized"]);
+      });
+
+      it("a preview with a handed key checks at its fixed forward", async () => {
         const t = withoutDocker(makeDeps());
-        const r = await start(t, { devApiKey: HANDED, devHttpPort });
+        expect(await handOverAt(t, LOCAL_TWENTY.mcpUrl, { devApiKey: HANDED })).toEqual(["unauthorized"]);
+      });
+    });
+
+    it("a handed key uses the forward of the preview, also next to another prefix", async () => {
+      for (const devContainerPrefix of ["cinatra-other", "other"]) {
+        const t = withoutDocker(makeDeps());
+        const r = await start(t, { devApiKey: HANDED, devContainerPrefix });
 
         expect(t.devAttachTwentyBearer).toHaveBeenCalledWith({ instanceUrl: LOCAL_TWENTY.serverUrl, apiKey: HANDED });
         expect(t.upsertServer).toHaveBeenCalledWith(expect.objectContaining({ serverUrl: LOCAL_TWENTY.mcpUrl }));
@@ -580,7 +673,7 @@ describe("runDevSetup reads the handed key through the host's env reader", () =>
 });
 
 describe("manifest: the host-handed key's env var", () => {
-  it("declares exactly the handed key and the prefix and port of the development services", async () => {
+  it("declares exactly the handed key and the prefix of the development services", async () => {
     const { readFileSync } = await vi.importActual<{ readFileSync: (path: URL, encoding: "utf-8") => string }>("node:fs");
     const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf-8")) as {
       name: string;
@@ -589,7 +682,6 @@ describe("manifest: the host-handed key's env var", () => {
     expect(pkg.cinatra.envOverrides).toEqual({
       [HANDED_ENV_VAR]: "secrets:devApiKey",
       CINATRA_EXT_CINATRA_HAI_STWENTY_HCONNECTOR__DEV_CONTAINER_PREFIX: "settings:devContainerPrefix",
-      CINATRA_EXT_CINATRA_HAI_STWENTY_HCONNECTOR__DEV_HTTP_PORT: "settings:devHttpPort",
     });
     // The SDK's namespace rule (packages/sdk-extensions env-overrides.ts): drop
     // the scope sigil, uppercase alphanumerics, `-` -> `_H`, `/` -> `_S`, then

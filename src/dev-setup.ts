@@ -19,9 +19,10 @@
 // `@cinatra-ai/host:connector-config` capability. The handed key is used ONLY
 // when the docker probe fails, and ONLY where the docker road would mint.
 //
-// ANOTHER PREFIX OR PORT (cinatra#5374): the compose file takes the container
-// prefix and the port from two variables this package declares in the same
-// place, and the hook reads the same two through the same reader. A preview
+// ANOTHER PREFIX OR PORT (cinatra#5374): the compose file takes both from
+// variables. The hook reads the prefix, which this package declares in the same
+// place, through the same reader, and asks the container for its address. That
+// one address counts for every local use of a key and for the row. A preview
 // reaches Twenty through a fixed forward, so there the default address counts.
 //
 // THE REFUSED FIXTURE'S CONNECTION (cinatra#4112, cinatra#4137): when a boot
@@ -71,8 +72,11 @@ export const HANDED_API_KEY_SECRET = "devApiKey";
 /** The compose file of the development services, in this package's folder. */
 const COMPOSE_FILE = "cinatra/dev/services/compose.yml";
 
-/** The env var the manifest maps onto the port of the development services. */
-const HTTP_PORT_ENV_VAR = "CINATRA_EXT_CINATRA_HAI_STWENTY_HCONNECTOR__DEV_HTTP_PORT";
+/** The env var the manifest maps onto the container prefix of the development services. */
+const CONTAINER_PREFIX_ENV_VAR = "CINATRA_EXT_CINATRA_HAI_STWENTY_HCONNECTOR__DEV_CONTAINER_PREFIX";
+
+/** The container prefixes the host's docker helpers accept. */
+const CONTAINER_PREFIX_RULE = /^cinatra-[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 export const LOCAL_TWENTY = {
   containerName: "cinatra-twenty-1",
@@ -111,8 +115,11 @@ export type RefusedFixtureHandOver = (input: {
   checkKey: (input: { apiKey: string; serverUrl: string }) => Promise<TwentyKeyCheck>;
 }) => Promise<string>;
 
-/** Where the development services run: by default LOCAL_TWENTY. */
+/** Where Twenty is reached: by default LOCAL_TWENTY. */
 export type TwentyDevSite = { containerName: string; serverUrl: string; mcpUrl: string };
+
+/** Twenty as this boot finds it, or why the setup is skipped. */
+type LocatedTwenty = { site: TwentyDevSite; handedApiKey: string | null } | { skipped: string };
 
 export type TwentyDevSetupDeps = {
   registry: Pick<HostExternalMcpRegistryService, "getServerById" | "upsertServer" | "resolveBearer" | "nangoProviderConfigKey"> & {
@@ -139,10 +146,10 @@ export type TwentyDevSetupDeps = {
    * is never logged and never placed in a status, a reason, a detail or a note.
    */
   handedApiKey?: string | null;
-  /** The declared container prefix and port as an address; default LOCAL_TWENTY. */
+  /** The declared container prefix; empty or absent is the default one. */
+  containerPrefix?: string;
+  /** Where Twenty is reached, once it is located; default LOCAL_TWENTY. */
   site?: TwentyDevSite;
-  /** The declared port is no port number: only a Twenty found through docker needs it. */
-  invalidHttpPort?: boolean;
   /**
    * The host's hand-over of the refused fixture account's connection
    * (cinatra#4137), or undefined on an older host that hands it over itself.
@@ -277,14 +284,6 @@ export async function ensureTwentyBearerAttached(
     }
   }
   try {
-    // With another prefix or port, another program can answer that port: the new
-    // key goes only to the address the container itself reports.
-    if (site.containerName !== LOCAL_TWENTY.containerName || site.serverUrl !== LOCAL_TWENTY.serverUrl) {
-      const own = deps.helpers.dockerExecCapture(site.containerName, ["printenv", "SERVER_URL"]);
-      if (own.code !== 0 || own.out.trim() !== site.serverUrl) {
-        return { nangoConnectionId: prior, working: false, minted: false, note: "container-answers-elsewhere" };
-      }
-    }
     // ensure the Apple workspace exists (idempotent)
     deps.helpers.dockerExecCapture(site.containerName, buildSeedDevArgs());
     const minted = deps.helpers.dockerExecCapture(
@@ -412,12 +411,13 @@ const HAND_OVER_SAID: Readonly<Record<string, string>> = {
  */
 export async function handOverRefusedFixtureConnection(
   deps: Pick<TwentyDevSetupDeps, "handOverRefusedFixtureConnection" | "log">,
+  checkKey: typeof checkTwentyKey = checkTwentyKey,
 ): Promise<string | null> {
   const handOver = deps.handOverRefusedFixtureConnection;
   if (typeof handOver !== "function") return null;
   let outcome: string;
   try {
-    outcome = await handOver({ serverId: LOCAL_TWENTY.rowId, checkKey: checkTwentyKey });
+    outcome = await handOver({ serverId: LOCAL_TWENTY.rowId, checkKey });
   } catch {
     outcome = "failed";
   }
@@ -485,39 +485,87 @@ export async function provisionTwentyConnectorFields(
 }
 
 /**
+ * The local address the container reports for its Twenty. Under the default name
+ * a container that has no address set is at the default one; a container that
+ * cannot be asked, or anything that is no `http://localhost:<port>`, is no answer.
+ */
+function reportedServerUrl(helpers: TwentyDevSetupDeps["helpers"], containerName: string): string | null {
+  const own = helpers.dockerExecCapture(containerName, ["printenv", "SERVER_URL"]);
+  const reported = own.out.trim();
+  // printenv ends with 1 for a variable that is not set; a failed exec says why or ends otherwise.
+  const unset = (own.code === 0 || own.code === 1) && reported === "";
+  if (unset && containerName === LOCAL_TWENTY.containerName) return LOCAL_TWENTY.serverUrl;
+  return own.code === 0 && /^http:\/\/localhost:\d+$/.test(reported) ? reported : null;
+}
+
+/**
+ * Find the connector's own Twenty. Another program can answer any local port,
+ * so the address comes from the container itself. The host-handed key applies
+ * ONLY when the docker probe fails (no docker in the instance); then the fixed
+ * forward of the preview counts (src/preview-host-handover.mjs). With docker
+ * present the docker road runs and the handed key is ignored.
+ */
+function locateTwenty(deps: TwentyDevSetupDeps): LocatedTwenty {
+  const prefix = deps.containerPrefix || null;
+  const accepted = prefix === null || CONTAINER_PREFIX_RULE.test(prefix);
+  const containerName = prefix === null ? LOCAL_TWENTY.containerName : `${prefix}-1`;
+  const start = `(start ${COMPOSE_FILE}: docker compose -f <file> up -d --wait)`;
+
+  const running = accepted && deps.helpers.probeDockerContainer(containerName);
+  const handedApiKey = running ? null : handedKeyOf(deps.handedApiKey);
+  if (handedApiKey) return { site: LOCAL_TWENTY, handedApiKey };
+  if (!accepted) {
+    return {
+      skipped: `Invalid container prefix for ${CONTAINER_PREFIX_ENV_VAR} (cinatra- and small letters, digits and single hyphens)`,
+    };
+  }
+  if (!running) return { skipped: `${containerName} not running ${start}` };
+  const serverUrl = reportedServerUrl(deps.helpers, containerName);
+  if (!serverUrl) return { skipped: `${containerName} reports no local address ${start}` };
+  return { site: { containerName, serverUrl, mcpUrl: `${serverUrl}/mcp` }, handedApiKey: null };
+}
+
+/**
+ * The key check of the hand-over: a row's local address is asked only when it
+ * is the port of the Twenty this boot found; an address elsewhere as before.
+ */
+function checkKeyAt(locate: () => LocatedTwenty): typeof checkTwentyKey {
+  return async (input) => {
+    const row = new URL(twentyRestBaseOf(input.serverUrl));
+    if (LOOPBACK_HOSTS.has(row.hostname)) {
+      const located = locate();
+      if ("skipped" in located || new URL(located.site.serverUrl).port !== row.port) return "unreachable";
+    }
+    return checkTwentyKey(input);
+  };
+}
+
+/**
  * The Twenty auto-setup body (exported for tests; `runDevSetup` wraps it with
  * capability resolution).
  */
 export async function autoSetupLocalTwenty(deps: TwentyDevSetupDeps): Promise<ExtensionDevSetupStatus> {
+  // Twenty is located once, by whoever needs it first.
+  let found: LocatedTwenty | undefined;
+  const locate = () => (found ??= locateTwenty(deps));
+
   // cinatra#4137: the refused fixture account's connection is handed to the
   // first administrator BEFORE anything below reuses, mints or attaches a key.
-  await handOverRefusedFixtureConnection(deps);
+  await handOverRefusedFixtureConnection(deps, checkKeyAt(locate));
 
   // NEVER-THROW boundary: probeDockerContainer / probeHttp / getServerById are
   // host helpers that may throw; a throw here must yield a soft-fail status, not
   // reject the hook. Fixed reason label only (SECRET BOUNDARY — no raw error).
   let existing: ReturnType<HostExternalMcpRegistryService["getServerById"]>;
-  // The host-handed key applies ONLY when the docker probe fails (no docker in
-  // the instance). With docker present the docker road runs unchanged and the
-  // handed key is ignored.
-  let handedApiKey: string | null = null;
-  let site = deps.site ?? LOCAL_TWENTY;
+  let site: TwentyDevSite;
+  let handedApiKey: string | null;
   try {
-    if (!deps.helpers.probeDockerContainer(site.containerName)) {
-      handedApiKey = handedKeyOf(deps.handedApiKey);
-      if (!handedApiKey) {
-        return {
-          status: "skipped",
-          reason: `${site.containerName} not running (start ${COMPOSE_FILE}: docker compose -f <file> up -d --wait)`,
-        };
-      }
-      // No docker and no curl here: the docker and curl probes are skipped; the
-      // bearer probe and the host's attach road read Twenty themselves, at the
-      // fixed forward of the preview (src/preview-host-handover.mjs).
-      site = LOCAL_TWENTY;
-    } else if (deps.invalidHttpPort) {
-      return { status: "skipped", reason: `Invalid port for ${HTTP_PORT_ENV_VAR}` };
-    } else if (!deps.helpers.probeHttp(`${site.serverUrl}/healthz`)) {
+    const located = locate();
+    if ("skipped" in located) return { status: "skipped", reason: located.skipped };
+    ({ site, handedApiKey } = located);
+    // With a handed key there is no docker and no curl: the bearer probe and the
+    // host's attach road read Twenty themselves.
+    if (!handedApiKey && !deps.helpers.probeHttp(`${site.serverUrl}/healthz`)) {
       return {
         status: "skipped",
         reason: `${site.serverUrl}/healthz not reachable yet (Twenty still booting)`,
@@ -637,23 +685,6 @@ function readOverrides(ctx: ExtensionDevSetupContext): Record<string, unknown> {
   }
 }
 
-/** The address the declared prefix and port give; an empty value is the default. */
-function siteOf(overrides: Record<string, unknown>): Pick<TwentyDevSetupDeps, "site" | "invalidHttpPort"> {
-  const text = (value: unknown) => (typeof value === "string" ? value : "");
-  const prefix = text(overrides.devContainerPrefix);
-  const port = text(overrides.devHttpPort);
-  const invalidHttpPort = port !== "" && !(/^\d+$/.test(port) && Number(port) >= 1 && Number(port) <= 65535);
-  const serverUrl = port && !invalidHttpPort ? `http://localhost:${port}` : LOCAL_TWENTY.serverUrl;
-  return {
-    site: {
-      containerName: prefix ? `${prefix}-1` : LOCAL_TWENTY.containerName,
-      serverUrl,
-      mcpUrl: `${serverUrl}/mcp`,
-    },
-    invalidHttpPort,
-  };
-}
-
 /** The host's hand-over helper when this host offers it (cinatra#4137), bound
  * to the helpers object so a helper written as a method keeps its receiver; an
  * older host without it, or a throwing read, yields undefined. */
@@ -697,8 +728,9 @@ export async function runDevSetup(ctx: ExtensionDevSetupContext): Promise<Extens
     return { status: "skipped", reason: "host services unresolved (external-mcp-registry / nango-system)" };
   }
   const overrides = readOverrides(ctx);
+  const prefix = overrides.devContainerPrefix;
   return autoSetupLocalTwenty({
-    ...siteOf(overrides),
+    containerPrefix: typeof prefix === "string" ? prefix : undefined,
     registry: registryImpl,
     nango: nangoImpl,
     helpers: ctx.helpers,
