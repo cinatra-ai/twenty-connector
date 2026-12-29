@@ -75,6 +75,7 @@
     ],
     "serverEntry": "./register",
     "devSetup": "./src/dev-setup",
+    "devServices": "./cinatra/dev/services/compose.yml",
     "requestedHostPorts": [
       "capabilities"
     ],

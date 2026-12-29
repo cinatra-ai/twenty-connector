@@ -255,7 +255,7 @@ describe("autoSetupLocalTwenty", () => {
 
     expect(r.status).toBe("skipped");
     if (r.status !== "skipped") throw new Error("expected skipped");
-    expect(r.reason).toMatch(/--profile twenty/);
+    expect(r.reason).toContain("cinatra/dev/services/compose.yml");
     expect(t.upsertServer).not.toHaveBeenCalled();
   });
 
@@ -395,7 +395,7 @@ describe("host-handed key (no docker in the instance)", () => {
 
       expect(r.status).toBe("skipped");
       if (r.status !== "skipped") throw new Error("expected skipped");
-      expect(r.reason).toBe(`${LOCAL_TWENTY.containerName} not running (run docker compose --profile twenty up -d)`);
+      expect(r.reason).toBe(`${LOCAL_TWENTY.containerName} not running (start cinatra/dev/services/compose.yml: docker compose -f <file> up -d --wait)`);
       expect(t.upsertServer).not.toHaveBeenCalled();
       expect(t.devAttachTwentyBearer).not.toHaveBeenCalled();
       expect(t.docker).not.toHaveBeenCalled();
@@ -495,7 +495,7 @@ describe("runDevSetup reads the handed key through the host's env reader", () =>
 
       expect(r.status).toBe("skipped");
       if (r.status !== "skipped") throw new Error("expected skipped");
-      expect(r.reason).toMatch(/--profile twenty/);
+      expect(r.reason).toContain("cinatra/dev/services/compose.yml");
       expect(t.devAttachTwentyBearer).not.toHaveBeenCalled();
     }
   });
