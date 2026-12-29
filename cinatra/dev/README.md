@@ -21,6 +21,4 @@ Set a variable in the shell or in `cinatra/dev/services/.env` (git ignores the f
 
 Cinatra's development setup finds Twenty by the container name `cinatra-twenty-1` and port 3300. With another prefix or port, enter the connection on the setup page.
 
-The services are those of the `twenty` profile in the Cinatra repository. The differences: every port is published on `127.0.0.1` only, every image is bound to a digest, the ports, the container prefix and the database password are variables, no profile is needed, and the project has its own name and so its own data. Both use the same container names and ports, so run only one at a time and remove the other with `down` first.
-
 Webhooks from this Twenty cannot reach an application on the same machine: Twenty refuses private addresses, and v2.7.3 has no list of allowed hosts, only the switch `OUTBOUND_HTTP_SAFE_MODE_ENABLED` for all outgoing requests. The connector uses no webhooks, so the protection stays on.

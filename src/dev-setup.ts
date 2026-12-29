@@ -1,7 +1,8 @@
 // Connector-owned dev-mode provisioning hook (cinatra-ai/cinatra#976, epic
 // #978 wave W-D) — the Twenty block relocated VERBATIM-in-behavior from the
 // host's `src/lib/dev-auto-setup.ts` behind the `cinatra.devSetup` manifest
-// hook: wire the local docker Twenty stack (http://localhost:3300) into the
+// hook: wire the local docker Twenty stack (cinatra/dev/services/compose.yml,
+// http://localhost:3300) into the
 // host's external-MCP registry and auto-mint + attach a WORKING workspace
 // API-key bearer (reuse-first, probe-then-rotate — never mint on a transient
 // failure).
@@ -479,7 +480,7 @@ export async function autoSetupLocalTwenty(deps: TwentyDevSetupDeps): Promise<Ex
       if (!handedApiKey) {
         return {
           status: "skipped",
-          reason: `${LOCAL_TWENTY.containerName} not running (run docker compose --profile twenty up -d)`,
+          reason: `${LOCAL_TWENTY.containerName} not running (start cinatra/dev/services/compose.yml: docker compose -f <file> up -d --wait)`,
         };
       }
       // No docker and no curl here: the docker and curl probes are skipped; the
