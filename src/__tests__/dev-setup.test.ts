@@ -638,7 +638,9 @@ describe("the connector's custom fields (twenty-connector#83)", () => {
     const r = await autoSetupLocalTwenty(t.deps);
 
     expect(t.devAttachTwentyBearer).not.toHaveBeenCalled();
-    expect(twenty.calls.some((c) => c.toolName === "get_field_metadata")).toBe(true);
+    // The fields of the person and of the company are read, once each.
+    expect(twenty.calls.filter((c) => c.toolName === "get_field_metadata").map((c) => c.args.objectMetadataId))
+      .toEqual([PERSON_OBJECT, COMPANY_OBJECT]);
     expect(twenty.calls.some((c) => c.toolName === "create_field_metadata")).toBe(false);
     if (r.status !== "already-wired") throw new Error("expected already-wired");
     expect(r.detail).toContain("custom fields: 7 present (0 created)");
