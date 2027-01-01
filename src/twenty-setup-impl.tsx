@@ -237,8 +237,7 @@ export async function TwentyConnectorSetupImpl(props?: {
                  action beneath it (the client island: pressing Check shows the
                  transient Checking badge until the probe re-reads the
                  workspace row), and (once connected) the current workspace
-                 URL. When several are shared and none is used, it says so. No
-                 key handling. */
+                 URL. No key handling. */
               <div className="rounded-panel border border-line bg-surface p-4">
                 <div className="border-b border-line pb-2.5 text-sm font-bold text-foreground">
                   Connection status
@@ -256,13 +255,6 @@ export async function TwentyConnectorSetupImpl(props?: {
                       </p>
                     ) : null}
                   </div>
-                ) : null}
-                {severalShared && viewer.managesConnection ? (
-                  <p className="mt-3 text-xs text-warning">
-                    More than one Twenty workspace is shared with you, so none of
-                    them is used. Connect your own, or ask the people who shared
-                    them to share only one with you.
-                  </p>
                 ) : null}
               </div>
             }

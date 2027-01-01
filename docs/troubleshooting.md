@@ -37,7 +37,7 @@ where to go if the fix does not work.
 ## More than one shared connection is available
 
 - **Symptom:** A CRM action is refused because more than one shared connection is
-  available, and the setup page says that none of them is used.
+  available. The setup page shows Disconnected.
 - **Cause:** More than one Twenty workspace is shared with you and none is your own.
 - **Fix:** Ask the people who connected them to share only one with you, under
   **Sharing** on the connector's page. An administrator can also connect their own.

@@ -246,15 +246,6 @@ describe("the setup fields", () => {
     expect(elements.find((one) => one.type === "button" && one.props.variant === "destructive").props.disabled).toBe(endDisabled);
   });
 
-  it("tells a person who can connect in the status card when several are shared and none is used", async () => {
-    const cardText = async (managesConnection: boolean, server: () => Promise<unknown>) =>
-      below((await columnsOf({ managesConnection }, server)).props.aside).flatMap((one) => one.props.children).filter((one) => typeof one === "string").join(" ").replace(/\s+/g, " ");
-    const sentence = "More than one Twenty workspace is shared with you, so none of them is used. Connect your own, or ask the people who shared them to share only one with you.";
-    expect(await cardText(true, several)).toContain(sentence);
-    expect(await cardText(true, none)).not.toContain("More than one");
-    expect(await cardText(false, several)).not.toContain("More than one");
-  });
-
   it("starts the form fresh for another organization without a workspace, and for another connection", async () => {
     const keyFor = async (organizationId: string, server: () => Promise<unknown> = none) =>
       (await columnsOf({ managesConnection: true, organizationId }, server)).key;
