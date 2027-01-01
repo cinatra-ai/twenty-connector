@@ -23,8 +23,8 @@ You need:
 
 - A running, reachable **self-hosted Twenty workspace** (its base URL, for
   example `https://crm.example.com`).
-- An **administrator** account in your Cinatra instance — installing and
-  connecting an extension is an admin action.
+- Permission to install the integration and an **organization administrator**
+  to connect the workspace.
 - The ability to create an **API key** in your Twenty workspace.
 
 ## Step 1 — Get a Twenty API key
@@ -66,15 +66,8 @@ Provide two values for the connection:
    `https://crm.example.com`).
 2. **API key** — the token you created in Step 1.
 
-> [!NOTE]
-> The in-product setup screen for entering these values is still being wired up.
-> Until it lands, register the workspace connection through the host's documented
-> workspace-bootstrap path (an administrator step); the connector then resolves
-> it automatically at call time. Your Cinatra administrator can confirm the
-> current way to add a connection for your instance.
-
-If you run more than one Twenty workspace, register each one — every connection
-is independent.
+As an administrator of the active organization, enter these values on the
+Twenty setup page and save. Each organization connects its own workspace.
 
 ## Step 4 — Confirm it works
 
@@ -91,7 +84,7 @@ see [Troubleshooting](./troubleshooting.md) for the symptom-by-symptom fix.
 
 ## You are done
 
-Your Cinatra instance can now read and write your Twenty CRM. Next:
+Your organization can now read and write your Twenty CRM. Next:
 
 - See [Use it](./use-it.md) for what you can do day to day.
 - See [Settings & permissions](./settings-and-permissions.md) to tune what the

@@ -26,16 +26,16 @@
 // (same reason as the github-connector actions).
 //
 // AUTHZ: unchanged. These wrappers add NO behavior — the host action they
-// forward to owns the FULL authorization boundary (platform-admin gate, URL
+// forward to owns the FULL authorization boundary (organization administrator check, URL
 // guard, live key probe, Nango import, row writes, redirects; see the host's
 // `@/app/campaigns/actions`). A `redirect()` thrown inside the host action
 // propagates through the await unchanged.
 
 import { getTwentyDeps } from "./deps";
 import { isTwentyWorkspaceConnected } from "./connection-check";
-import { TWENTY_WORKSPACE_ROW_ID } from "./twenty-mcp-call";
+import { TWENTY_SERVER_KEY } from "./twenty-mcp-call";
 
-/** Connect/re-connect the instance-global Twenty workspace (form POST). */
+/** Connect/re-connect the organization's Twenty workspace (form POST). */
 export async function saveTwentyConnectionAction(formData: FormData): Promise<void> {
   await getTwentyDeps().saveTwentyConnectionAction(formData);
 }
@@ -54,7 +54,7 @@ export async function disconnectTwentyConnectionAction(formData: FormData): Prom
 export async function checkTwentyConnectionAction(): Promise<"connected" | "disconnected"> {
   const deps = getTwentyDeps();
   await deps.resolveViewerContext();
-  return isTwentyWorkspaceConnected(deps.getServerById(TWENTY_WORKSPACE_ROW_ID))
+  return isTwentyWorkspaceConnected(await deps.getOrganizationServer(TWENTY_SERVER_KEY))
     ? "connected"
     : "disconnected";
 }

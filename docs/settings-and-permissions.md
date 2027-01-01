@@ -28,14 +28,13 @@ Each connected Twenty workspace is one connection, defined by two values:
   stores the token securely; you can replace it at any time by updating the
   connection (for example, after rotating the key in Twenty).
 
-You can configure more than one connection. Each Twenty workspace is independent
-— a separate base URL and API key — and is targeted independently.
+Each organization can connect one Twenty workspace.
 
 ## Who can install and configure
 
-Installing the integration, creating connections, and changing them are
-**administrator** actions in Cinatra, governed by the extension-management
-permission in your instance. See
+Installation requires the extension-management permission. Only administrators
+of the active organization can connect, update, or disconnect its workspace.
+Other members can view the connection status. See
 [Permissions](https://docs.cinatra.ai/guides/admin/permissions/) for how
 Cinatra's permission model is administered.
 
