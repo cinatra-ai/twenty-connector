@@ -41,8 +41,8 @@ function fakes(handOver?: unknown) {
   const log = vi.fn();
   const deps = {
     registry: {
-      getOrganizationServer: vi.fn(async () => {
-        record("getOrganizationServer");
+      getServerForCall: vi.fn(async () => {
+        record("getServerForCall");
         return null;
       }),
       resolveBearer: vi.fn(async () => {
@@ -130,7 +130,7 @@ describe("the refused fixture account's connection: the hook asks the host to ha
     expect(handOver.mock.contexts[0]).toBe(t.deps.helpers);
     expect(t.calls[0]?.name).toBe("handOver");
     expect(t.calls.map((c) => c.name)).toEqual(
-      expect.arrayContaining(["handOver", "probeDockerContainer", "getOrganizationServer", "dockerExecCapture", "devAttachTwentyBearer"]),
+      expect.arrayContaining(["handOver", "probeDockerContainer", "getServerForCall", "dockerExecCapture", "devAttachTwentyBearer"]),
     );
     expect(r.status).toBe("created");
   });
@@ -171,7 +171,7 @@ describe("the refused fixture account's connection: the hook asks the host to ha
       reowned: /Twenty connection now belongs to the first administrator \(same key\)/,
       cleared: /had no working key and was removed — the Twenty hook attaches one fresh key for the first administrator/,
       deferred: /kept as it is for now: its key could not be checked against Twenty, or the hand-over did not complete and was undone; a later boot hands it over/,
-      failed: /could not hand the refused fixture account's Twenty connection over on this boot — if Twenty stays unconnected, disconnect and reconnect it on the Twenty setup page/,
+      failed: /could not hand the refused fixture account's Twenty connection over on this boot — if Twenty stays unconnected, connect it on the Twenty setup page/,
       "no-owner": null,
       "no-connection": null,
       "not-fixture-owned": null,

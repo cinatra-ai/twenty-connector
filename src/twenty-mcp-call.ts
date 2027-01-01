@@ -1,7 +1,7 @@
 import "server-only";
 
 // Server-side helper for issuing a single MCP `execute_tool` call against the
-// live Twenty MCP server (`/mcp`), resolving the organization's row +
+// live Twenty MCP server (`/mcp`), resolving the row of the call +
 // upstream bearer from the external MCP registry READ surface on the
 // host-bound deps slot (cinatra#172 Stage H4 — bound at serverEntry
 // activation by `register(ctx)` adapting
@@ -29,10 +29,8 @@ import { getTwentyDeps, type ExternalMcpServerRecordShape } from "./deps";
 import { twentyRestBaseOf } from "./dev-setup";
 import { readEntries, readToolOutput as readContractToolOutput } from "./twenty-tool-contract.mjs";
 
-export const TWENTY_SERVER_KEY = "twenty-workspace";
-
 export function getTwentyRow(): Promise<ExternalMcpServerRecordShape | null> {
-  return getTwentyDeps().getOrganizationServer(TWENTY_SERVER_KEY);
+  return getTwentyDeps().getServerForCall();
 }
 
 export class TwentyMcpError extends Error {
@@ -66,9 +64,8 @@ type ToolsCallResult = {
 /**
  * Whose decision a call's bearer is minted under. "worker": the host's worker
  * gate, today's call `resolveBearer(row)` byte for byte. "person": the list
- * methods (cinatra#3562, R66): `resolveBearer(row, { forPerson: true })`, which
- * the host decides for the person running the step, on the connection as
- * shared with them, and refuses by name.
+ * methods (cinatra#3562, R66): `resolveBearer(row, { forPerson: true })`.
+ * In both, no request goes out without a key.
  */
 export type TwentyCallMode = "worker" | "person";
 
@@ -77,7 +74,7 @@ async function liveTwentyRow(): Promise<ExternalMcpServerRecordShape> {
   const row = await getTwentyRow();
   if (!row) {
     throw new TwentyConfigError(
-      "Your organization has no connected Twenty workspace. One of its administrators can connect one on the setup page.",
+      "No Twenty workspace is connected for this call. An administrator can connect one on the setup page, or share one.",
     );
   }
   if (!row.enabled) {
@@ -87,10 +84,13 @@ async function liveTwentyRow(): Promise<ExternalMcpServerRecordShape> {
 }
 
 /** The bearer of one call under its mode. The host's refusals pass through unchanged (no catch). */
-async function bearerFor(row: ExternalMcpServerRecordShape, mode: TwentyCallMode): Promise<string | null> {
-  return mode === "person"
-    ? getTwentyDeps().resolveBearer(row, { forPerson: true })
-    : getTwentyDeps().resolveBearer(row);
+async function bearerFor(row: ExternalMcpServerRecordShape, mode: TwentyCallMode): Promise<string> {
+  const deps = getTwentyDeps();
+  const bearer = await (mode === "person" ? deps.resolveBearer(row, { forPerson: true }) : deps.resolveBearer(row));
+  if (!bearer) {
+    throw new TwentyConfigError("The Twenty connection cannot be used for this call: it is not shared any more, or its key cannot be read.");
+  }
+  return bearer;
 }
 
 /**
@@ -115,7 +115,7 @@ export async function executeTwentyMcpTool(
     "content-type": "application/json",
     accept: "application/json, text/event-stream",
   };
-  if (bearer) headers.authorization = `Bearer ${bearer}`;
+  headers.authorization = `Bearer ${bearer}`;
 
   const jsonRpc = {
     jsonrpc: "2.0" as const,
@@ -214,7 +214,7 @@ export async function getTwentyRest(
   }
   const bearer = await bearerFor(row, mode);
   const headers: Record<string, string> = { accept: "application/json" };
-  if (bearer) headers.authorization = `Bearer ${bearer}`;
+  headers.authorization = `Bearer ${bearer}`;
   let response: Response;
   try {
     response = await fetch(`${base}${path}`, { method: "GET", headers });

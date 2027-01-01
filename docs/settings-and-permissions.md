@@ -28,13 +28,20 @@ Each connected Twenty workspace is one connection, defined by two values:
   stores the token securely; you can replace it at any time by updating the
   connection (for example, after rotating the key in Twenty).
 
-Each organization can connect one Twenty workspace.
+Several people can connect Twenty side by side, each with their own address and
+API key. Connecting again renews only your own connection.
 
 ## Who can install and configure
 
 Installation requires the extension-management permission. Only administrators
-of the active organization can connect, update, or disconnect its workspace.
-Other members can view the connection status. See
+can connect, update, or disconnect a workspace, each one their own connection.
+Other members can view the connection status.
+
+A new connection is shared with the workspace. On the connector's page, the person
+who connected it chooses under **Sharing** who can use it. Cinatra uses your own
+connection first, then the one that is shared with you. When more than one is
+shared with you and none is your own, none of them is used until only one is
+shared with you, or you have your own. See
 [Permissions](https://docs.cinatra.ai/guides/admin/permissions/) for how
 Cinatra's permission model is administered.
 

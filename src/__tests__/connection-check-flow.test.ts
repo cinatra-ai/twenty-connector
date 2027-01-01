@@ -25,7 +25,6 @@ import {
 import { checkTwentyConnectionAction } from "../actions";
 import { registerTwentyConnector, _resetTwentyDepsForTests } from "../deps";
 import type { TwentyConnectorHostDeps } from "../deps";
-import { TWENTY_SERVER_KEY } from "../twenty-mcp-call";
 
 /** Source text without block and line comments (a `//` after a colon, as in a URL, stays). */
 const stripComments = (text: string): string =>
@@ -144,10 +143,10 @@ describe("Check flow - the probe server action", () => {
     registerTwentyConnector({
       resolveViewerContext: async () => {
         log.push("viewer");
-        return { managesOrganization: false, userId: "u1" };
+        return { managesConnection: false, organizationId: "o1", userId: "u1" };
       },
-      getOrganizationServer: async (id: string) => {
-        log.push(`row:${id}`);
+      getServerForCall: async () => {
+        log.push("row");
         return row;
       },
     } as unknown as TwentyConnectorHostDeps);
@@ -157,7 +156,19 @@ describe("Check flow - the probe server action", () => {
     const log: string[] = [];
     register({ enabled: true, nangoConnectionId: "c1" }, log);
     expect(await checkTwentyConnectionAction()).toBe("connected");
-    expect(log).toEqual(["viewer", `row:${TWENTY_SERVER_KEY}`]);
+    expect(log).toEqual(["viewer", "row"]);
+  });
+
+  it("answers disconnected when several workspaces are shared and none is used, and passes every other error on", async () => {
+    const answer = (error: Error) => {
+      registerTwentyConnector({
+        resolveViewerContext: async () => ({}),
+        getServerForCall: async () => Promise.reject(error),
+      } as unknown as TwentyConnectorHostDeps);
+      return checkTwentyConnectionAction();
+    };
+    expect(await answer(Object.assign(new Error("several"), { severalSharedConnections: true }))).toBe("disconnected");
+    await expect(answer(new Error("the database is away"))).rejects.toThrow("the database is away");
   });
 
   it("answers disconnected when the row is gone or unbound", async () => {

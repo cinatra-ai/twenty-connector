@@ -67,7 +67,7 @@ describe("setup page - icon-led Connect (joined plug)", () => {
   });
 });
 
-describe("setup page - Disconnect beside Connect, disabled until connected", () => {
+describe("setup page - Disconnect beside Connect, disabled without an own connection", () => {
   it("draws Disconnect in the same action row as Connect, after it (side by side)", () => {
     const row = actionRow();
     expect(row).toContain("Disconnect");
@@ -95,10 +95,10 @@ describe("setup page - Disconnect beside Connect, disabled until connected", () 
     expect(row.endsWith("</AlertDialogContent> </AlertDialog> </div>")).toBe(true);
   });
 
-  it("Disconnect is a destructive unplug-led button disabled while not connected", () => {
+  it("Disconnect is a destructive unplug-led button disabled without an own connection", () => {
     const disconnect = buttonLabelled(/^\s*Disconnect\s*$/);
     expect(disconnect).toContain('variant="destructive"');
-    expect(disconnect).toContain("disabled={!connected}");
+    expect(disconnect).toContain("disabled={!ownUrl}");
     expect(disconnect).toMatch(/>\s*<Unplug aria-hidden="true" \/>\s*Disconnect\s*<\/Button>/);
   });
 
@@ -130,17 +130,17 @@ describe("setup page - Disconnect confirms through the host AlertDialog", () => 
   it("the row's Disconnect only opens the dialog: it is the AlertDialog trigger and submits nothing", () => {
     const row = actionRow();
     expect(row).toMatch(
-      /<AlertDialog> <AlertDialogTrigger asChild> <Button type="button" variant="destructive" disabled=\{!connected\}> <Unplug aria-hidden="true" \/> Disconnect <\/Button> <\/AlertDialogTrigger>/,
+      /<AlertDialog> <AlertDialogTrigger asChild> <Button type="button" variant="destructive" disabled=\{!ownUrl\}> <Unplug aria-hidden="true" \/> Disconnect <\/Button> <\/AlertDialogTrigger>/,
     );
     // No direct submit of the disconnect action from the row (the bare road).
     expect(flat).not.toContain('form="twenty-disconnect"');
     expect(flat).not.toContain('id="twenty-disconnect"');
   });
 
-  it("the dialog carries the drawing's connector-neutral copy", () => {
-    expect(flat).toContain("<AlertDialogTitle>Disconnect connector?</AlertDialogTitle>");
+  it("the dialog carries the drawing's copy for a single connection", () => {
+    expect(flat).toContain("<AlertDialogTitle>Disconnect connection?</AlertDialogTitle>");
     expect(flat).toContain(
-      "<AlertDialogDescription> Disconnect this connector and remove its saved configuration? It will stop working until you connect it again. </AlertDialogDescription>",
+      "<AlertDialogDescription> Disconnect this connection? It will stop working until you connect it again. </AlertDialogDescription>",
     );
   });
 
@@ -189,6 +189,6 @@ describe("setup page - Connection status card carries Check beneath the badge", 
   });
 
   it("the page's status read is still the workspace row, read on every render", () => {
-    expect(src).toContain("await deps.getOrganizationServer(TWENTY_SERVER_KEY)");
+    expect(src).toContain("await readServerInUse(deps)");
   });
 });

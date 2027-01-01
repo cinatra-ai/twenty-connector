@@ -35,8 +35,8 @@ const ROW: ExternalMcpServerRecordShape = {
 
 function registerDeps() {
   const deps = {
-    getOrganizationServer: async (id: string) => (id === ROW.id ? ROW : null),
-    resolveBearer: async () => null,
+    getServerForCall: async () => ROW,
+    resolveBearer: async () => "unit-key",
   } as unknown as TwentyConnectorHostDeps;
   registerTwentyConnector(deps);
 }

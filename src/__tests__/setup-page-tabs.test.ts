@@ -154,7 +154,6 @@ describe("setup-page — content mapping (each tab holds the right content, noth
     expect(block).toContain("Prerequisite");
     expect(block).toContain("Connect your workspace");
     expect(block).toContain("APIs &amp; Webhooks");
-    expect(block).toContain("One workspace for each organization");
   });
 
   it("the disconnect action stays scoped to the setup tab's status card, never appears in help", () => {
@@ -198,60 +197,59 @@ vi.mock("@cinatra-ai/design-primitives", () => ({
   FieldGroup: "group", Field: "field", FieldLabel: "label", FieldDescription: "description",
 }));
 
-describe("organization setup", () => {
+describe("the setup fields", () => {
   afterEach(() => {
     _resetTwentyDepsForTests();
     vi.unstubAllGlobals();
   });
 
-  it.each([
-    { role: "manager", managesOrganization: true, isAdmin: false, connected: true },
-    { role: "manager without a workspace", managesOrganization: true, isAdmin: false, connected: false },
-    { role: "member", managesOrganization: false, isAdmin: false, connected: true },
-    { role: "platform administrator", managesOrganization: false, isAdmin: true, connected: true },
-    { role: "member without a workspace", managesOrganization: false, isAdmin: false, connected: false },
-  ])("shows the appropriate fields for a $role", async ({ managesOrganization, isAdmin, connected }) => {
+  const columnsOf = async (viewer: { managesConnection: boolean; organizationId?: string }, getServerForCall: () => Promise<unknown>) => {
     vi.stubGlobal("React", React);
-    const row = connected
-      ? { id: "org-row", enabled: true, nangoConnectionId: "conn", serverUrl: "https://org.example/mcp" }
-      : null;
-    const getOrganizationServer = vi.fn(async () => row);
     registerTwentyConnector({
-      resolveViewerContext: async () => ({ managesOrganization, isAdmin, userId: "viewer", organizationId: "org" }),
-      getOrganizationServer,
-      getServerById: () => row,
+      resolveViewerContext: async () => ({ isAdmin: false, userId: "viewer", organizationId: "org", ...viewer }),
+      getServerForCall,
       isConnectionServiceReady: () => true,
       isPrivateUrl: () => false,
     } as never);
     const page = await TwentyConnectorSetupImpl();
     const tabs = page.props.children.find((child) => child?.type === "tabs");
-    const columns = tabs.props.children.find((child) => child.props.value === "setup").props.children;
-    const fields = columns.props.fields;
-    if (managesOrganization) {
-      expect(fields.props.children).toContainEqual(expect.objectContaining({ type: "form" }));
-    } else {
-      expect(fields.type).toBe("p");
-      expect(fields.props.children).toBe(connected
-        ? "Connected to https://org.example. Only an administrator of your organization can change this connection."
-        : "Your organization has no Twenty workspace connected yet. Ask an administrator of your organization to connect one on this page.");
-    }
-    expect(getOrganizationServer).toHaveBeenCalledWith("twenty-workspace");
-    expect(columns.key).toBe(JSON.stringify(["org", row?.id, row?.nangoConnectionId]));
+    return tabs.props.children.find((child) => child.props.value === "setup").props.children;
+  };
+  const savedBy = (userId: string) => async () => ({
+    id: "row", userId, enabled: true, nangoConnectionId: "conn", serverUrl: "https://crm.example/mcp",
+  });
+  const none = async () => null;
+  const several = async () => Promise.reject(Object.assign(new Error("several"), { severalSharedConnections: true }));
+  /** Every element below this one, in order. */
+  const below = (node: any): any[] =>
+    Array.isArray(node) ? node.flatMap(below) : node?.props ? [node, ...below(node.props.children)] : [];
+
+  it.each([
+    ["a connected workspace", savedBy("somebody"), "Connected to https://crm.example. Only the administrator who connected it can change this connection."],
+    ["a workspace that they connected while they could", savedBy("viewer"), "Connected to https://crm.example. Only an administrator can change this connection."],
+    ["no workspace", none, "No Twenty workspace is connected yet. Ask an administrator to connect one on this page."],
+    ["several shared workspaces", several, "More than one Twenty workspace is shared with you, so none of them is used. Ask the people who shared them to share only one with you."],
+  ])("tells a person who cannot connect about %s", async (_name, server, text) => {
+    const { fields } = (await columnsOf({ managesConnection: false }, server)).props;
+    expect([fields.type, fields.props.children]).toEqual(["p", text]);
   });
 
-  it("starts the form fresh for another organization without a workspace", async () => {
-    vi.stubGlobal("React", React);
-    const keyFor = async (organizationId: string) => {
-      registerTwentyConnector({
-        resolveViewerContext: async () => ({ managesOrganization: true, userId: "viewer", organizationId }),
-        getOrganizationServer: async () => null,
-        isConnectionServiceReady: () => true,
-        isPrivateUrl: () => false,
-      } as never);
-      const page = await TwentyConnectorSetupImpl();
-      const tabs = page.props.children.find((child) => child?.type === "tabs");
-      return tabs.props.children.find((child) => child.props.value === "setup").props.children.key;
-    };
+  it.each([
+    ["their own connection", savedBy("viewer"), "https://crm.example", "Update connection", false],
+    ["the connection of somebody else", savedBy("somebody"), "", "Connect Twenty", true],
+    ["no connection", none, "", "Connect Twenty", true],
+    ["several shared ones", several, "", "Connect Twenty", true],
+  ])("gives a person who can connect the form for their own connection, with %s in use", async (_name, server, address, label, endDisabled) => {
+    const elements = below((await columnsOf({ managesConnection: true }, server)).props.fields);
+    expect(elements.find((one) => one.props.name === "instanceUrl").props.defaultValue).toBe(address);
+    expect(elements.find((one) => one.type === "button" && one.props.type === "submit").props.children).toContain(label);
+    expect(elements.find((one) => one.type === "button" && one.props.variant === "destructive").props.disabled).toBe(endDisabled);
+  });
+
+  it("starts the form fresh for another organization without a workspace, and for another connection", async () => {
+    const keyFor = async (organizationId: string, server: () => Promise<unknown> = none) =>
+      (await columnsOf({ managesConnection: true, organizationId }, server)).key;
     expect(await keyFor("one")).not.toBe(await keyFor("two"));
+    expect(await keyFor("one")).not.toBe(await keyFor("one", savedBy("viewer")));
   });
 });

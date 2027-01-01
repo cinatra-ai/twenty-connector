@@ -22,8 +22,14 @@ import "server-only";
  *  FormData->Promise<void> function. */
 export type TwentyConnectionAction = (formData: FormData) => Promise<void>;
 
-/** The resolved viewer the setup page reads to gate the admin-only surface. */
-export type TwentyViewerContext = { managesOrganization: boolean; userId: string; organizationId: string | null };
+/** The person who looks at the setup page. */
+export type TwentyViewerContext = {
+  userId: string;
+  /** The organization in which the page is open. */
+  organizationId: string | null;
+  /** May this person connect and disconnect? Each one does so with their own connection. */
+  managesConnection: boolean;
+};
 
 // ---------------------------------------------------------------------------
 // hostInternal pinned-empty sweep (cinatra#172 Stage H4): `twenty-mcp-call.ts`
@@ -70,15 +76,14 @@ export type ExternalMcpServerRecordShape = {
 };
 
 export interface TwentyConnectorHostDeps {
-  getOrganizationServer: (serverKey: string) => Promise<ExternalMcpServerRecordShape | null>;
-  /** Upstream bearer mint for a row via its Nango binding. Without `opts`
-   * (every non-list call and dev setup), the host's worker gate: null when
-   * Nango is unconfigured, the row has no connection, or resolution fails —
-   * callers treat null as "no auth header". With `{ forPerson: true }` (the
-   * six list methods, cinatra#3562 R66), the host decides for the person
-   * running the step, on the connection as shared with them: it never answers
-   * null and refuses by name (`twenty-connection-no-person`,
-   * `twenty-connection-not-shared`, `twenty-connection-unusable`). IN-PROCESS ONLY, per the TRUST note. */
+  /** The server whose connection the current call takes: the person's own, else the
+   * only one that is shared with them. Its `userId` is the person who saved it. Null
+   * without one; an error with `severalSharedConnections: true` when several are shared. */
+  getServerForCall: () => Promise<ExternalMcpServerRecordShape | null>;
+  /** The key of a server, when the person of the call may use its connection. Null
+   * when they may not, when Nango is unconfigured, or when the key cannot be read.
+   * A call then sends nothing. The six list methods (cinatra#3562) pass
+   * `{ forPerson: true }`. IN-PROCESS ONLY, per the TRUST note. */
   resolveBearer: (server: ExternalMcpServerRecordShape, opts?: { forPerson?: true }) => Promise<string | null>;
   // --- setup-page connect surface (twenty-connector#39, cinatra#1097) ------
   // The host connect/disconnect implementations the connector-local
@@ -87,12 +92,12 @@ export interface TwentyConnectorHostDeps {
   // host owns the admin authz + URL guard + live key probe + Nango import +
   // row write inside these; the connector reimplements NO auth and never
   // sees the key.
-  /** Connect/re-connect the organization's Twenty workspace. */
+  /** Connect the person to a Twenty workspace, or connect them again. */
   saveTwentyConnectionAction: TwentyConnectionAction;
-  /** Disconnect: remove the row + the bound Nango connection. */
+  /** Disconnect: end the connection that this person saved. */
   disconnectTwentyConnectionAction: TwentyConnectionAction;
-  /** Resolve the current viewer (admin flag + user id) so the setup page can
-   * gate its admin-only connect surface. */
+  /** The person who looks at the setup page, the organization, and whether this
+   * person may connect and disconnect. */
   resolveViewerContext: () => Promise<TwentyViewerContext>;
   /** Is the host connection (Nango) service configured for API-key storage? */
   isConnectionServiceReady: () => boolean;

@@ -26,21 +26,19 @@
 // (same reason as the github-connector actions).
 //
 // AUTHZ: unchanged. These wrappers add NO behavior — the host action they
-// forward to owns the FULL authorization boundary (organization administrator check, URL
-// guard, live key probe, Nango import, row writes, redirects; see the host's
-// `@/app/campaigns/actions`). A `redirect()` thrown inside the host action
+// forward to owns the FULL authorization boundary (administrator check, URL
+// guard, live key probe, Nango import, row writes, redirects). A `redirect()` thrown inside the host action
 // propagates through the await unchanged.
 
 import { getTwentyDeps } from "./deps";
-import { isTwentyWorkspaceConnected } from "./connection-check";
-import { TWENTY_SERVER_KEY } from "./twenty-mcp-call";
+import { isTwentyWorkspaceConnected, readServerInUse } from "./connection-check";
 
-/** Connect/re-connect the organization's Twenty workspace (form POST). */
+/** Connect the person to a Twenty workspace, or connect them again (form POST). */
 export async function saveTwentyConnectionAction(formData: FormData): Promise<void> {
   await getTwentyDeps().saveTwentyConnectionAction(formData);
 }
 
-/** Disconnect: remove the workspace row + the bound Nango connection (form POST). */
+/** Disconnect: end the connection that this person saved (form POST). */
 export async function disconnectTwentyConnectionAction(formData: FormData): Promise<void> {
   await getTwentyDeps().disconnectTwentyConnectionAction(formData);
 }
@@ -54,7 +52,7 @@ export async function disconnectTwentyConnectionAction(formData: FormData): Prom
 export async function checkTwentyConnectionAction(): Promise<"connected" | "disconnected"> {
   const deps = getTwentyDeps();
   await deps.resolveViewerContext();
-  return isTwentyWorkspaceConnected(await deps.getOrganizationServer(TWENTY_SERVER_KEY))
+  return isTwentyWorkspaceConnected((await readServerInUse(deps)).server)
     ? "connected"
     : "disconnected";
 }

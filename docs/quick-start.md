@@ -23,8 +23,8 @@ You need:
 
 - A running, reachable **self-hosted Twenty workspace** (its base URL, for
   example `https://crm.example.com`).
-- Permission to install the integration and an **organization administrator**
-  to connect the workspace.
+- Permission to install the integration and an **administrator** to
+  connect the workspace.
 - The ability to create an **API key** in your Twenty workspace.
 
 ## Step 1 — Get a Twenty API key
@@ -66,8 +66,10 @@ Provide two values for the connection:
    `https://crm.example.com`).
 2. **API key** — the token you created in Step 1.
 
-As an administrator of the active organization, enter these values on the
-Twenty setup page and save. Each organization connects its own workspace.
+As an administrator, enter these values on the Twenty setup page and save. The
+connection is shared with the workspace until you change its sharing. When
+somebody else already shares a Twenty workspace, narrow the sharing of yours:
+people with two shared connections and none of their own can use neither.
 
 ## Step 4 — Confirm it works
 
@@ -84,7 +86,7 @@ see [Troubleshooting](./troubleshooting.md) for the symptom-by-symptom fix.
 
 ## You are done
 
-Your organization can now read and write your Twenty CRM. Next:
+Cinatra can now read and write your Twenty CRM. Next:
 
 - See [Use it](./use-it.md) for what you can do day to day.
 - See [Settings & permissions](./settings-and-permissions.md) to tune what the

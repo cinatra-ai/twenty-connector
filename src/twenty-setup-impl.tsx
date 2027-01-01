@@ -2,8 +2,8 @@ import "server-only";
 
 // twenty-connector setup page implementation.
 //
-// User-facing connect surface for the Twenty CRM connector. Connecting the
-// organization's Twenty workspace is an ADMIN action: the pasted API key is
+// User-facing connect surface for the Twenty CRM connector. Connecting a
+// Twenty workspace is an ADMIN action: the pasted API key is
 // held ONLY by the host connect action (deps.saveTwentyConnectionAction), which
 // guards the URL, live-probes the key, imports it into the connection service
 // (Nango), and writes the external-MCP workspace row. The connector never sees
@@ -12,13 +12,13 @@ import "server-only";
 //
 // Transient connect/disconnect/error feedback (twenty-connector#51, epic
 // cinatra-ai/cinatra#1107 S9): the host actions redirect back here with
-// ?saved=1 / ?deleted=1 / ?error=<msg>. The static code->message map lives in
+// ?saved=1 / ?deleted=1 / ?error=<code>. The static code->message map lives in
 // ./setup-flash and drives the canonical sdk-ui <SearchParamToast> island
 // mounted below.
 //
 // Tabbed setup page (twenty-connector#57, epic cinatra-ai/cinatra#1101, the
 // connector-setup-tabs rollout): per the extended connector setup-page design
-// (design/specs/app-connectors.html §II), this single-connection connector now
+// (design/specs/app-connectors.html §II), this connector now
 // composes the shared `@cinatra-ai/sdk-ui` setup-page shell + Tabs primitive
 // instead of hand-rolling `Main` + `PageHeader` + a bare Card:
 //
@@ -36,7 +36,7 @@ import "server-only";
 //     ./twenty-connection-status (its transient Checking state is client
 //     state).
 //
-// Tab order: Setup first (this connector has exactly one connection and no
+// Tab order: Setup first (each person has one connection of their own, and there is no
 // other custom config tab), then the reserved Help tab LAST — read-only setup
 // how-to, no form, no Save. No `tabs.tsx` is vendored into this extension; the
 // primitive is imported straight from `@cinatra-ai/sdk-ui/tabs` (same
@@ -79,8 +79,7 @@ import {
   disconnectTwentyConnectionAction,
 } from "./actions";
 import { TWENTY_SETUP_FLASH_TOASTS } from "./setup-flash";
-import { TWENTY_SERVER_KEY } from "./twenty-mcp-call";
-import { isTwentyWorkspaceConnected, type SettledTwentyConnectionStatus } from "./connection-check";
+import { isTwentyWorkspaceConnected, readServerInUse, type SettledTwentyConnectionStatus } from "./connection-check";
 import { TwentyConnectionStatus } from "./twenty-connection-status";
 
 type SearchParams = Record<string, string | string[] | undefined>;
@@ -91,8 +90,10 @@ export async function TwentyConnectorSetupImpl(props?: {
   void props; // outcome params are read client-side by <SearchParamToast>, not here.
   const deps = getTwentyDeps();
   const viewer = await deps.resolveViewerContext();
-  const row = await deps.getOrganizationServer(TWENTY_SERVER_KEY);
+  const { server: row, severalShared } = await readServerInUse(deps);
   const connected = isTwentyWorkspaceConnected(row);
+  // The form changes the person's own connection only. Another one can be in use.
+  const ownUrl = row && row.userId === viewer.userId ? row.serverUrl.replace(/\/mcp$/i, "") : null;
   // The form and the badge start fresh for another organization or connection.
   const connectionKey = JSON.stringify([viewer.organizationId, row?.id, row?.nangoConnectionId]);
   const settledStatus: SettledTwentyConnectionStatus = connected ? "connected" : "disconnected";
@@ -122,7 +123,7 @@ export async function TwentyConnectorSetupImpl(props?: {
           <TabsTrigger value="help">Help</TabsTrigger>
         </TabsListRow>
 
-        {/* SETUP — the single-connection two-column body. Stays Wide. */}
+        {/* SETUP — the two-column body. Stays Wide. */}
         <TabsContent
           value="setup"
           forceMount
@@ -133,11 +134,13 @@ export async function TwentyConnectorSetupImpl(props?: {
             conformanceId="connector-setup"
             state="ready"
             fields={
-              !viewer.managesOrganization ? (
+              !viewer.managesConnection ? (
                 <p className="rounded-panel border border-dashed border-line bg-surface-muted px-5 py-5 text-sm text-muted-foreground">
                   {connected
-                    ? `Connected to ${instanceUrl}. Only an administrator of your organization can change this connection.`
-                    : "Your organization has no Twenty workspace connected yet. Ask an administrator of your organization to connect one on this page."}
+                    ? `Connected to ${instanceUrl}. Only ${ownUrl ? "an administrator" : "the administrator who connected it"} can change this connection.`
+                    : severalShared
+                      ? "More than one Twenty workspace is shared with you, so none of them is used. Ask the people who shared them to share only one with you."
+                      : "No Twenty workspace is connected yet. Ask an administrator to connect one on this page."}
                 </p>
               ) : (
                 <div className="flex flex-col gap-4">
@@ -158,7 +161,7 @@ export async function TwentyConnectorSetupImpl(props?: {
                           name="instanceUrl"
                           type="url"
                           placeholder="https://crm.example.com"
-                          defaultValue={instanceUrl ?? ""}
+                          defaultValue={ownUrl ?? ""}
                           required
                         />
                         <FieldDescription>
@@ -172,7 +175,7 @@ export async function TwentyConnectorSetupImpl(props?: {
                           id="apiKey"
                           name="apiKey"
                           type="password"
-                          placeholder={connected ? "Enter a new key to replace the stored one" : "Paste your Twenty API key"}
+                          placeholder={ownUrl ? "Enter a new key to replace the stored one" : "Paste your Twenty API key"}
                           autoComplete="off"
                           required
                         />
@@ -186,8 +189,8 @@ export async function TwentyConnectorSetupImpl(props?: {
                     {/* Actions side by side, never stacked (spec section II "One
                         connection"; the row never wraps): the
                         icon-led Connect (joined plug) beside the destructive
-                        Disconnect (unplug), which stays disabled until the
-                        workspace is connected. Disconnect only opens the host
+                        Disconnect (unplug), which stays disabled until this
+                        person has a connection of their own. Disconnect only opens the host
                         AlertDialog; its red confirm, beside Cancel, alone
                         submits the disconnect action. The dialog content is
                         portaled out of this form, so its form is not nested
@@ -195,22 +198,21 @@ export async function TwentyConnectorSetupImpl(props?: {
                     <div className="flex flex-nowrap items-center gap-2.5">
                       <Button type="submit" disabled={!connectionServiceReady}>
                         <PlugConnected aria-hidden="true" />
-                        {connected ? "Update connection" : "Connect Twenty"}
+                        {ownUrl ? "Update connection" : "Connect Twenty"}
                       </Button>
                       <AlertDialog>
                         <AlertDialogTrigger asChild>
-                          <Button type="button" variant="destructive" disabled={!connected}>
+                          <Button type="button" variant="destructive" disabled={!ownUrl}>
                             <Unplug aria-hidden="true" />
                             Disconnect
                           </Button>
                         </AlertDialogTrigger>
                         <AlertDialogContent>
                           <AlertDialogHeader>
-                            <AlertDialogTitle>Disconnect connector?</AlertDialogTitle>
+                            <AlertDialogTitle>Disconnect connection?</AlertDialogTitle>
                             <AlertDialogDescription>
-                              Disconnect this connector and remove its saved
-                              configuration? It will stop working until you
-                              connect it again.
+                              Disconnect this connection? It will stop working
+                              until you connect it again.
                             </AlertDialogDescription>
                           </AlertDialogHeader>
                           <form action={disconnectTwentyConnectionAction}>
@@ -285,17 +287,9 @@ export async function TwentyConnectorSetupImpl(props?: {
               On the Setup tab, an administrator pastes the instance URL and
               API key and saves. Cinatra verifies the key against the instance
               before storing it in the connection service — the key is never
-              shown again after saving. Use Disconnect to remove the
-              connection; the connector stops working until it is connected
-              again.
-            </p>
-          </div>
-          <div>
-            <h3 className="mb-1 text-sm font-semibold text-foreground">One workspace for each organization</h3>
-            <p className="text-sm leading-6 text-muted-foreground">
-              Each organization connects its own Twenty workspace. Only an
-              administrator of the organization can connect, update, or
-              disconnect it; everyone else sees its current status here.
+              shown again after saving. Use Disconnect to remove your
+              connection. Cinatra then uses the workspace that is shared with
+              you, if there is exactly one.
             </p>
           </div>
         </TabsContent>
