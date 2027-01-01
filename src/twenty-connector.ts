@@ -50,6 +50,7 @@ import {
   type TwentyCallMode,
 } from "./twenty-mcp-call";
 import {
+  EXTERNAL_ID_SOURCE,
   OBJECTS,
   LIST_FIELD,
   VIEWS_LIMIT,
@@ -156,6 +157,11 @@ function combineName(name: TwentyName | null | undefined): string {
   return [name.firstName, name.lastName].filter(Boolean).join(" ").trim();
 }
 
+/** The ids in other systems a Twenty record holds; an empty field is no id. */
+function externalIdsOf(id: string | null | undefined): Record<string, string> {
+  return id ? { [EXTERNAL_ID_SOURCE]: id } : {};
+}
+
 function mapPersonToContact(p: TwentyPerson): CrmContact {
   return {
     id: p.id,
@@ -165,10 +171,10 @@ function mapPersonToContact(p: TwentyPerson): CrmContact {
     title: p.jobTitle ?? null,
     accountId: p.companyId ?? null,
     inLists: p.inLists ?? [],
-    apolloPersonId: p.apolloPersonId ?? null,
     enrichmentStatus: p.enrichmentStatus ?? null,
     linkedinUrl: p.linkedinLink?.primaryLinkUrl ?? null,
     twitterHandle: p.xLink?.primaryLinkUrl ?? null,
+    externalIds: externalIdsOf(p.apolloPersonId),
   };
 }
 
@@ -179,7 +185,7 @@ function mapCompanyToAccount(c: TwentyCompany): CrmAccount {
     name: c.name ?? "",
     domainName: c.domainName?.primaryLinkUrl ?? null,
     inLists: c.inLists ?? [],
-    apolloOrganizationId: c.apolloOrganizationId ?? null,
+    externalIds: externalIdsOf(c.apolloOrganizationId),
   };
 }
 
@@ -193,10 +199,10 @@ function contactFromWrite(id: string, input: Partial<CrmContact>): CrmContact {
     title: input.title ?? null,
     accountId: input.accountId ?? null,
     inLists: input.inLists ?? [],
-    apolloPersonId: input.apolloPersonId ?? null,
     enrichmentStatus: input.enrichmentStatus ?? null,
     linkedinUrl: input.linkedinUrl ?? null,
     twitterHandle: input.twitterHandle ?? null,
+    externalIds: externalIdsOf(input.externalIds?.[EXTERNAL_ID_SOURCE]),
   };
 }
 
@@ -208,7 +214,7 @@ function accountFromWrite(id: string, input: Partial<CrmAccount>): CrmAccount {
     name: input.name ?? "",
     domainName: input.domainName ?? null,
     inLists: input.inLists ?? [],
-    apolloOrganizationId: input.apolloOrganizationId ?? null,
+    externalIds: externalIdsOf(input.externalIds?.[EXTERNAL_ID_SOURCE]),
   };
 }
 

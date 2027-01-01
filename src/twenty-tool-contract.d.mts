@@ -21,6 +21,7 @@ export type FindPage<R = Record<string, unknown>> = { records: R[]; count: numbe
 export declare const FIND_PAGE_LIMIT: number;
 export declare const VIEWS_LIMIT: number;
 export declare const FIELD_METADATA_LIMIT: number;
+export declare const EXTERNAL_ID_SOURCE: "apollo";
 export declare const LIST_FIELD: "inLists";
 export type CustomField = { readonly objectType: RecordType; readonly name: string; readonly type: "TEXT" | "ARRAY" };
 export declare const CONNECTOR_CUSTOM_FIELDS: ReadonlyArray<CustomField>;
