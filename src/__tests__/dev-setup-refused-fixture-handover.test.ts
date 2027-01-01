@@ -39,14 +39,12 @@ function fakes(handOver?: unknown) {
   let n = 0;
   const record = (name: string) => calls.push({ name, order: (n += 1) });
   const log = vi.fn();
-  const upsertServer = vi.fn(() => record("upsertServer"));
   const deps = {
     registry: {
-      getServerById: vi.fn(() => {
-        record("getServerById");
+      getOrganizationServer: vi.fn(async () => {
+        record("getOrganizationServer");
         return null;
       }),
-      upsertServer,
       resolveBearer: vi.fn(async () => {
         record("resolveBearer");
         return null;
@@ -80,7 +78,7 @@ function fakes(handOver?: unknown) {
     },
     log,
   };
-  return { deps, calls, log, upsertServer };
+  return { deps, calls, log };
 }
 
 /** A hook context over the fakes, as the host's dev-only shell builds it. */
@@ -132,7 +130,7 @@ describe("the refused fixture account's connection: the hook asks the host to ha
     expect(handOver.mock.contexts[0]).toBe(t.deps.helpers);
     expect(t.calls[0]?.name).toBe("handOver");
     expect(t.calls.map((c) => c.name)).toEqual(
-      expect.arrayContaining(["handOver", "probeDockerContainer", "getServerById", "dockerExecCapture", "devAttachTwentyBearer", "upsertServer"]),
+      expect.arrayContaining(["handOver", "probeDockerContainer", "getOrganizationServer", "dockerExecCapture", "devAttachTwentyBearer"]),
     );
     expect(r.status).toBe("created");
   });
@@ -200,7 +198,7 @@ describe("the refused fixture account's connection: the hook asks the host to ha
 
     expect(logged(t.log).some((l) => l.startsWith("could not hand the refused fixture account's Twenty connection over"))).toBe(true);
     expect(r.status).toBe("created");
-    expect(t.upsertServer).toHaveBeenCalledTimes(1);
+    expect(t.deps.registry.devAttachTwentyBearer).toHaveBeenCalledTimes(1);
   });
 
   it("an older host without the helper: nothing is asked or logged, and the hook wires the row exactly as before", async () => {
@@ -216,7 +214,7 @@ describe("the refused fixture account's connection: the hook asks the host to ha
     expect(t.calls[0]?.name).toBe("probeDockerContainer");
   });
 
-  it("SECRET BOUNDARY: the stored key reaches the probe's request only — never a log line, the status or the row", async () => {
+  it("SECRET BOUNDARY: the stored key reaches the probe's request only — never a log line, the status or the attach request", async () => {
     const { runDevSetup } = await loadHook();
     const fetchMock = stubFetch(200);
     const handOver = vi.fn(async (input: { serverId: string; checkKey: (i: { apiKey: string; serverUrl: string }) => Promise<string> }) =>
@@ -228,7 +226,7 @@ describe("the refused fixture account's connection: the hook asks the host to ha
 
     expect(handOver).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls.some((c) => (c[1] as { headers: Record<string, string> }).headers.Authorization === `Bearer ${STORED}`)).toBe(true);
-    const surfaced = [JSON.stringify(r), ...logged(t.log), JSON.stringify(t.upsertServer.mock.calls)].join("\n");
+    const surfaced = [JSON.stringify(r), ...logged(t.log), JSON.stringify(t.deps.registry.devAttachTwentyBearer.mock.calls)].join("\n");
     expect(surfaced).not.toContain(STORED);
     expect(logged(t.log).some((l) => l.includes("now belongs to the first administrator (same key)"))).toBe(true);
   });
