@@ -208,11 +208,11 @@ async function load(row: any = ROW): Promise<any> {
   const deps: any = await import("../deps");
   resolveBearer = vi.fn(async () => "bearer-1");
   deps.registerTwentyConnector({
-    getOrganizationServer: async (id: string) => (id === row.id ? row : null),
+    getServerForCall: async () => row,
     resolveBearer,
     saveTwentyConnectionAction: async () => undefined,
     disconnectTwentyConnectionAction: async () => undefined,
-    resolveViewerContext: async () => ({ managesOrganization: false, userId: null }),
+    resolveViewerContext: async () => ({ managesConnection: false, organizationId: null, userId: "u1" }),
     isConnectionServiceReady: () => true,
     isPrivateUrl: () => false,
   });
@@ -228,7 +228,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("organization connections", () => {
+describe("the connection of the call", () => {
   it.each(["sequential", "concurrent"])("isolates %s workspace, list, view and field reads", async (order) => {
     const context = new AsyncLocalStorage<"a" | "b">();
     const row = (org: string) => ({
@@ -237,7 +237,7 @@ describe("organization connections", () => {
     });
     const deps = await import("../deps");
     deps.registerTwentyConnector({
-      getOrganizationServer: async (key: string) => key === "twenty-workspace" ? row(context.getStore()!) : null,
+      getServerForCall: async () => row(context.getStore()!),
       getServerById: () => row("a"),
       resolveBearer: async (server: ReturnType<typeof row>) => server.nangoConnectionId,
     } as never);
@@ -273,17 +273,17 @@ describe("organization connections", () => {
     }
   });
 
-  it("refuses a missing organization row even with another Twenty workspace available", async () => {
+  it("refuses a call without a connection, also with another Twenty workspace available", async () => {
     const deps = await import("../deps");
     deps.registerTwentyConnector({
-      getOrganizationServer: async () => null,
+      getServerForCall: async () => null,
       getServerById: () => null,
       listServers: () => [ROW],
       resolveBearer: async () => "foreign",
     } as never);
     const { twentyConnector } = await import("../twenty-connector");
     await expect(twentyConnector.describeWorkspace()).rejects.toThrow(
-      "Your organization has no connected Twenty workspace. One of its administrators can connect one on the setup page.",
+      "No Twenty workspace is connected for this call. An administrator can connect one on the setup page, or share one.",
     );
     expect(t.fetchMock).not.toHaveBeenCalled();
   });
@@ -742,6 +742,17 @@ describe("T11 the list methods run for the person; every other call keeps the wo
     expect(resolveBearer.mock.calls.length).toBeGreaterThan(10);
     expect(resolveBearer.mock.calls.length).toBe(t.fetchMock.mock.calls.length);
     for (const c of resolveBearer.mock.calls) expect(c).toEqual([ROW, { forPerson: true }]);
+  });
+
+  it("a call without a key sends nothing", async () => {
+    const connector = await load();
+    resolveBearer.mockResolvedValue(null);
+    for (const call of [() => connector.searchLists({ query: "" }), () => connector.getContact({ id: "p-1" })]) {
+      await expect(call()).rejects.toThrow(
+        "The Twenty connection cannot be used for this call: it is not shared any more, or its key cannot be read.",
+      );
+    }
+    expect(t.fetchMock).not.toHaveBeenCalled();
   });
 
   it("the past-ceiling REST read is a person call too", async () => {

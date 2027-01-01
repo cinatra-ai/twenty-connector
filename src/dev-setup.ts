@@ -41,6 +41,7 @@
 // SDK imports are TYPE-ONLY (host-peer value-import ban); the host services
 // resolve at call time through the capability port on the hook context.
 
+import { readServerInUse } from "./connection-check";
 import type {
   ExtensionDevSetupContext,
   ExtensionDevSetupStatus,
@@ -92,7 +93,7 @@ type TwentyServerRow = Parameters<HostExternalMcpRegistryService["resolveBearer"
 
 export type TwentyDevSetupDeps = {
   registry: Pick<HostExternalMcpRegistryService, "resolveBearer" | "nangoProviderConfigKey"> & {
-    getOrganizationServer: (serverKey: string) => Promise<TwentyServerRow | null>;
+    getServerForCall: () => Promise<TwentyServerRow | null>;
     /**
      * DEV-ONLY sanctioned Twenty bearer attach (cinatra#1238). Self-declared
      * OPTIONAL — the connector compiles against the PUBLISHED SDK, which does not
@@ -372,7 +373,7 @@ const HAND_OVER_SAID: Readonly<Record<string, string>> = {
     "checked against Twenty, or the hand-over did not complete and was undone; a later boot hands it over",
   failed:
     "could not hand the refused fixture account's Twenty connection over on this boot — if Twenty " +
-    "stays unconnected, disconnect and reconnect it on the Twenty setup page",
+    "stays unconnected, connect it on the Twenty setup page",
 };
 
 /**
@@ -422,9 +423,9 @@ export async function provisionTwentyConnectorFields(
 ): Promise<string> {
   let apiKey: string | null = null;
   try {
-    const row = await deps.registry.getOrganizationServer(LOCAL_TWENTY.rowId);
+    const row = await deps.registry.getServerForCall();
     // Read again after the attach, so the address is compared again before the key is resolved.
-    if (row && !isLocalTwenty(row)) return "custom fields not checked (the organization uses another server)";
+    if (row && !isLocalTwenty(row)) return "custom fields not checked (another server is in use)";
     apiKey = row ? await deps.registry.resolveBearer(row) : null;
   } catch {
     apiKey = null;
@@ -468,7 +469,7 @@ export async function autoSetupLocalTwenty(deps: TwentyDevSetupDeps): Promise<Ex
   // first administrator BEFORE anything below reuses, mints or attaches a key.
   await handOverRefusedFixtureConnection(deps);
 
-  // NEVER-THROW boundary: probeDockerContainer / probeHttp / getOrganizationServer are
+  // NEVER-THROW boundary: probeDockerContainer / probeHttp / getServerForCall are
   // host helpers that may throw; a throw here must yield a soft-fail status, not
   // reject the hook. Fixed reason label only (SECRET BOUNDARY — no raw error).
   let existing: TwentyServerRow | null;
@@ -494,19 +495,20 @@ export async function autoSetupLocalTwenty(deps: TwentyDevSetupDeps): Promise<Ex
       };
     }
 
-    existing = await deps.registry.getOrganizationServer(LOCAL_TWENTY.rowId);
+    // Several shared ones and no own: none is in use, so the local one is attached as the own.
+    existing = (await readServerInUse(deps.registry)).server;
   } catch {
     return { status: "error", reason: "dev-setup-probe-failed" };
   }
 
   // The set-up below works on the local workspace only, so the address comes
-  // first: another server of the organization stays connected as it is.
+  // first: another server in use stays connected as it is.
   if (existing && !isLocalTwenty(existing)) {
     return {
       status: "skipped",
       reason:
-        `the organization's Twenty server is not the local one (${LOCAL_TWENTY.serverUrl}); it stays connected as it is. ` +
-        "To use the local workspace, disconnect the server on the Twenty setup page and start again",
+        `the Twenty server in use is not the local one (${LOCAL_TWENTY.serverUrl}); it stays connected as it is. ` +
+        "To use the local workspace, connect it on the Twenty setup page",
     };
   }
 
@@ -559,7 +561,7 @@ function isRegistryService(impl: unknown): impl is TwentyDevSetupDeps["registry"
   return (
     !!c &&
     typeof c === "object" &&
-    typeof c.getOrganizationServer === "function" &&
+    typeof c.getServerForCall === "function" &&
     typeof c.resolveBearer === "function"
   );
 }

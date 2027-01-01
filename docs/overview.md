@@ -39,8 +39,8 @@ Once connected, your agents and workflows can:
   Opportunities, including values for your custom fields.
 - **Work with Lists** — back a Cinatra List with a Twenty View: search, get,
   create, and add or remove members.
-- **Use one workspace per organization** — Cinatra selects the workspace
-  for the organization of each call.
+- **Connect more than one workspace** — every connection has its own sharing, and
+  Cinatra uses the one that the person of the call may use.
 
 ## Who it is for
 

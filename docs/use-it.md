@@ -61,8 +61,8 @@ has modelled in Twenty.
 
 ## Multiple workspaces
 
-Each organization connects one Twenty workspace. Cinatra uses the organization
-of the call to select the workspace and API key.
+More than one Twenty workspace can be connected, each with its own sharing. Cinatra
+uses your own connection first, then the one that is shared with you.
 
 ## Typical patterns
 

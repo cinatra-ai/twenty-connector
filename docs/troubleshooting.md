@@ -20,22 +20,35 @@ where to go if the fix does not work.
 ## No Twenty workspace is connected
 
 - **Symptom:** A CRM action fails immediately with a configuration error
-  (`TwentyConfigError`) for a missing or disabled workspace.
-- **Cause:** The organization has no enabled connection, or the call lacks a
-  person or organization.
-- **Fix:** Check the active organization and ask one of its administrators to
-  connect Twenty on the setup page (see the [quick start](./quick-start.md), Step 3).
+  (`TwentyConfigError`) for a missing or disabled workspace, or for a connection
+  that cannot be used.
+- **Cause:** No connection is shared with the person of the call in this
+  organization, the call lacks a person or organization, the connection is
+  disabled, or its stored key cannot be read.
+- **Fix:** Check the active organization and ask an administrator to share one or
+  to connect Twenty on the setup page (see the [quick start](./quick-start.md), Step 3). When the key cannot be
+  read, save the connection again with a new key.
 - **Diagnostics:** Confirm a connection for your workspace is registered, is
   enabled, and points at the base URL you intend (see the
   [quick start](./quick-start.md), Step 3, for where connections are registered).
 - **Escalation:** [Contact support](https://docs.cinatra.ai/resources/support/)
   if a connection appears configured but still reports as missing.
 
+## More than one shared connection is available
+
+- **Symptom:** A CRM action is refused because more than one shared connection is
+  available, and the setup page says that none of them is used.
+- **Cause:** More than one Twenty workspace is shared with you and none is your own.
+- **Fix:** Ask the people who connected them to share only one with you, under
+  **Sharing** on the connector's page. An administrator can also connect their own.
+- **Escalation:** [Contact support](https://docs.cinatra.ai/resources/support/)
+  if the action is still refused.
+
 ## Authentication fails (401)
 
 - **Symptom:** Actions fail with an MCP error reporting HTTP 401
   (`TwentyMcpError`), or "unauthorized" from Twenty.
-- **Cause:** The API key is missing, wrong, expired, or revoked in Twenty.
+- **Cause:** The API key is wrong, expired, or revoked in Twenty.
 - **Fix:** Create a fresh API key in Twenty (**Settings → APIs & Webhooks →
   API keys**) and update the connection in Cinatra with the new token.
 - **Diagnostics:** Confirm the key still exists and is active in Twenty, and
@@ -75,9 +88,10 @@ where to go if the fix does not work.
 ## The wrong workspace is being used
 
 - **Symptom:** Actions land in a different Twenty workspace than you intended.
-- **Cause:** The call ran for a different organization or its workspace URL is wrong.
-- **Fix:** Select the intended organization and ask its administrator to verify
-  the base URL on the setup page.
+- **Cause:** The call ran for a different organization, or used another connection: your
+  own comes before one that is shared with you.
+- **Fix:** Select the intended organization and check the
+  base URL and the sharing of the connection on the setup page.
 - **Escalation:** [Contact support](https://docs.cinatra.ai/resources/support/)
   if connection resolution does not match your configuration.
 

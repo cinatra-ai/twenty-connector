@@ -19,6 +19,21 @@ export function isTwentyWorkspaceConnected(
 }
 
 /**
+ * The server that the calls of this person use. When several are shared with them
+ * and none is their own, none is used: that is a state of the page, not a failure.
+ */
+export async function readServerInUse<Server>(deps: {
+  getServerForCall: () => Promise<Server | null>;
+}): Promise<{ server: Server | null; severalShared: boolean }> {
+  try {
+    return { server: await deps.getServerForCall(), severalShared: false };
+  } catch (error) {
+    if ((error as { severalSharedConnections?: unknown } | null)?.severalSharedConnections !== true) throw error;
+    return { server: null, severalShared: true };
+  }
+}
+
+/**
  * Run one Check: show "checking" at once, await the probe, then show its
  * answer. A failed probe (or an answer that is not a settled status) restores
  * the last known status, so an error never reads as Disconnected. A press
