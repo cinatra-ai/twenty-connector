@@ -36,8 +36,8 @@ const PACKAGE_NAME = "@cinatra-ai/twenty-connector";
 type HostExternalMcpRegistryShape = {
   getServerForCall: TwentyConnectorHostDeps["getServerForCall"];
   resolveBearer: TwentyConnectorHostDeps["resolveBearer"];
-  saveTwentyConnectionAction: TwentyConnectorHostDeps["saveTwentyConnectionAction"];
-  disconnectTwentyConnectionAction: TwentyConnectorHostDeps["disconnectTwentyConnectionAction"];
+  saveConnectionAction: TwentyConnectorHostDeps["saveTwentyConnectionAction"];
+  disconnectConnectionAction: TwentyConnectorHostDeps["disconnectTwentyConnectionAction"];
   resolveViewerContext: TwentyConnectorHostDeps["resolveViewerContext"];
   isConnectionServiceReady: TwentyConnectorHostDeps["isConnectionServiceReady"];
   isPrivateUrl: TwentyConnectorHostDeps["isPrivateUrl"];
@@ -82,9 +82,9 @@ function buildHostBoundDeps(ctx: ExtensionHostContext): TwentyConnectorHostDeps 
     resolveBearer: (server, opts) =>
       opts === undefined ? registry().resolveBearer(server) : registry().resolveBearer(server, opts),
     saveTwentyConnectionAction: (formData) =>
-      registry().saveTwentyConnectionAction(formData),
+      registry().saveConnectionAction(formData),
     disconnectTwentyConnectionAction: (formData) =>
-      registry().disconnectTwentyConnectionAction(formData),
+      registry().disconnectConnectionAction(formData),
     resolveViewerContext: () => registry().resolveViewerContext(),
     isConnectionServiceReady: () => registry().isConnectionServiceReady(),
     isPrivateUrl: (serverUrl) => registry().isPrivateUrl(serverUrl),

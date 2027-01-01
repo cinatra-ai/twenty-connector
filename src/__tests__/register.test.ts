@@ -54,8 +54,8 @@ describe("register(ctx) — provider + deps binding (cinatra#172 Stage H4)", () 
   it("keeps the crm-provider registration AND binds the deps slot at activation, resolving EVERY member lazily at call time (cinatra#1097 — no activation-time capture)", async () => {
     const getServerForCall = vi.fn(async () => ROW);
     const resolveBearer = vi.fn(async () => "jwt-bearer");
-    const saveTwentyConnectionAction = vi.fn(async () => {});
-    const disconnectTwentyConnectionAction = vi.fn(async () => {});
+    const saveConnectionAction = vi.fn(async () => {});
+    const disconnectConnectionAction = vi.fn(async () => {});
     const resolveViewerContext = vi.fn(async () => ({ managesConnection: true, organizationId: "o1", userId: "u1" }));
     const isConnectionServiceReady = vi.fn(() => true);
     const isPrivateUrl = vi.fn(() => false);
@@ -63,8 +63,8 @@ describe("register(ctx) — provider + deps binding (cinatra#172 Stage H4)", () 
       "@cinatra-ai/host:external-mcp-registry": {
         getServerForCall,
         resolveBearer,
-        saveTwentyConnectionAction,
-        disconnectTwentyConnectionAction,
+        saveConnectionAction,
+        disconnectConnectionAction,
         resolveViewerContext,
         isConnectionServiceReady,
         isPrivateUrl,
@@ -92,9 +92,9 @@ describe("register(ctx) — provider + deps binding (cinatra#172 Stage H4)", () 
     // "use server" actions in ./actions, which call these — cinatra#1097).
     const fd = new FormData();
     await getTwentyDeps().saveTwentyConnectionAction(fd);
-    expect(saveTwentyConnectionAction).toHaveBeenCalledWith(fd);
+    expect(saveConnectionAction).toHaveBeenCalledWith(fd);
     await getTwentyDeps().disconnectTwentyConnectionAction(fd);
-    expect(disconnectTwentyConnectionAction).toHaveBeenCalledWith(fd);
+    expect(disconnectConnectionAction).toHaveBeenCalledWith(fd);
     await expect(getTwentyDeps().resolveViewerContext()).resolves.toEqual({ managesConnection: true, organizationId: "o1", userId: "u1" });
     expect(getTwentyDeps().isConnectionServiceReady()).toBe(true);
     expect(getTwentyDeps().isPrivateUrl("https://x")).toBe(false);
